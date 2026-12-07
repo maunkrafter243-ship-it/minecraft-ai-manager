@@ -10,7 +10,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 import config
-from llm_client import Assistant, support_fallback
+from llm_client import CAPABILITIES, Assistant, support_fallback
 from mc_watcher import watch
 from minecraft_status import players as status_players
 from tickets import Tickets
@@ -408,6 +408,11 @@ class Bot(discord.Client):
 
 
 bot = Bot()
+
+
+@bot.tree.command(name="capabilities", description="Список возможностей и команд Aeronafftik")
+async def capabilities(interaction: discord.Interaction):
+    await interaction.response.send_message(CAPABILITIES.strip(), ephemeral=True)
 
 
 @bot.tree.command(name="ai", description="Задать вопрос помощнику Aeronafftik")
