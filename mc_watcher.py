@@ -71,11 +71,16 @@ async def watch(minecraft, assistant, send_to_discord, game_report):
                     if match := CHAT.search(line):
                         player, message = match.groups()
                         if REPORT.search(message):
-                            number = await game_report(player, message)
                             if not reports.full():
-                                reports.put_nowait((player, number))
+                                reports.put_nowait((player, message))
+                            else:
+                                logging.warning("Очередь жалоб Minecraft заполнена")
                             continue
-                        await send_to_discord(f"{player}: {message}")
+                        try:
+                            async with asyncio.timeout(3):
+                                await send_to_discord(f"{player}: {message}")
+                        except Exception as error:
+                            logging.warning("Пересылка чата Minecraft: %s", type(error).__name__)
                         address = re.match(r"^(?:!ai\s+|бот[, :]\s*|aeronafftik[, :]\s*)", message, re.I)
                         if address and not questions.full():
                             questions.put_nowait((player, message[address.end():]))
@@ -108,11 +113,22 @@ async def watch(minecraft, assistant, send_to_discord, game_report):
 
     async def acknowledge_reports():
         while True:
-            player, number = await reports.get()
+            player, message = await reports.get()
+            details = "Уточни, пожалуйста, где это случилось и лагает ли у других игроков."
             try:
-                await minecraft.tellraw(player, f"Заявка #{number} передана в Discord. Если можешь, уточни где и когда это случилось.")
+                async with asyncio.timeout(4):
+                    number = await game_report(player, message)
             except Exception as error:
-                logging.warning("Подтверждение жалобы: %s", type(error).__name__)
+                logging.warning("Доставка жалобы в Discord: %s", type(error).__name__)
+                answer = "Вижу жалобу. Доставку в Discord подтвердить не удалось. " + details
+            else:
+                answer = f"Заявка #{number} передана в Discord. " + details
+            try:
+                await minecraft.tellraw(player, answer)
+            except Exception as error:
+                logging.warning("Ответ Minecraft игроку %s: %s", player, type(error).__name__)
+            finally:
+                reports.task_done()
 
     async with asyncio.TaskGroup() as group:
         group.create_task(poll())
