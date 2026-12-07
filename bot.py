@@ -32,6 +32,12 @@ def has_action(text):
     return bool(START_REQUEST.fullmatch(text) or GIVE_REQUEST.fullmatch(text) or gamemode_request(text) or tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
 
 
+ANNOUNCEMENT_REQUEST = re.compile(
+    r"(?:скажи|напиши|объяви)\s+(?:на сервере(?: Minecraft)?|в Minecraft|в майнкрафте)\s*[: ]\s*(.+)",
+    re.I,
+)
+
+
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
@@ -96,7 +102,27 @@ class Bot(discord.Client):
         await self.send_to_discord(f"Жалоба #{number} из Minecraft · {player}: {text}")
         return number
 
+    async def announce_in_game(self, member, text):
+        if not is_admin(member):
+            return "Объявления в Minecraft доступны администратору."
+        text = " ".join(text.split())
+        if not 1 <= len(text) <= 320:
+            return "Введи текст объявления длиной от 1 до 320 символов."
+        if re.fullmatch(r"[\w -]{1,40}\s+ге(?:й|и)[.!?]*", text, re.I):
+            return "Для общего чата напиши объявление по делу, без выпадов в адрес игроков."
+        try:
+            await self.minecraft.tellraw("@a", f"[Aeronafftik] {text}")
+        except MinecraftChatError:
+            return "Minecraft отклонил объявление."
+        except Exception as error:
+            logging.warning("Объявление Minecraft: %s", type(error).__name__)
+            return "Отправку объявления через RCON подтвердить не удалось."
+        logging.info("Объявление Minecraft запрошено участником %s", member.id)
+        return "Передал объявление в игровой чат."
+
     async def command_result(self, member, command, source, success=None):
+        if announcement := re.fullmatch(r"/?say\s+(.+)", command.strip(), re.I):
+            return await self.announce_in_game(member, announcement[1])
         try:
             result = await self.minecraft.admin_command(member, command, source)
             if success and re.fullmatch(r"Set the time to [0-9]+[.!]?", result.strip(), re.I):
@@ -217,7 +243,7 @@ class Bot(discord.Client):
                 return
             if prompt.casefold().strip(" !?.,…") in {"ой", "ага", "ок", "окей", "понял", "поняла"}:
                 return
-        if channel.id == config.CHAT_CHANNEL_ID and prompt and not prompt.startswith(("!", "/")):
+        if channel.id == config.CHAT_CHANNEL_ID and prompt and not prompt.startswith(("!", "/")) and not ANNOUNCEMENT_REQUEST.fullmatch(prompt):
             try:
                 await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {prompt}")
             except Exception as error:
@@ -242,7 +268,7 @@ class Bot(discord.Client):
 
         if support:
             await self.register_support_message(message)
-        if any(map(has_action, requested_actions(prompt))):
+        if ANNOUNCEMENT_REQUEST.fullmatch(prompt) or any(map(has_action, requested_actions(prompt))):
             answer = await self.ai_answer(channel.id, message.author, prompt, support=support)
         else:
             async with channel.typing():
@@ -288,6 +314,8 @@ class Bot(discord.Client):
             return "Запуск не подтверждён. Проверь состояние и права ключа Panel API."
 
     async def ai_answer(self, channel_id, member, prompt, *, support=False):
+        if announcement := ANNOUNCEMENT_REQUEST.fullmatch(prompt.strip()):
+            return await self.announce_in_game(member, announcement[1])
         if re.match(r"^(?:выдай|выдать|дай)\s+(?:игроку\s+|[A-Za-z0-9_]{1,16}\s+[a-z0-9_.-]+:)", prompt.strip(), re.I) and not any(
             GIVE_REQUEST.fullmatch(part) for part in requested_actions(prompt)
         ):
@@ -472,6 +500,13 @@ async def tech_survival(interaction: discord.Interaction, player: str):
     await interaction.response.defer(ephemeral=True, thinking=True)
     result = await bot.command_result(interaction.user, f"gamemode survival {player}", "tech-survival")
     await interaction.followup.send(result, ephemeral=True)
+
+
+@tech.command(name="say", description="Отправить объявление в общий чат Minecraft")
+@app_commands.describe(text="Текст объявления, до 320 символов")
+async def tech_say(interaction: discord.Interaction, text: str):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.followup.send(await bot.announce_in_game(interaction.user, text), ephemeral=True)
 
 
 @tech.command(name="chat_test", description="Отправить тестовое сообщение игроку Minecraft")
