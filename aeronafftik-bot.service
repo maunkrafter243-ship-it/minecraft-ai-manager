@@ -12,7 +12,7 @@ StateDirectory=aeronafftik
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONPYCACHEPREFIX=/var/lib/aeronafftik/pycache
-ExecStartPre=/opt/ai-rcon-bot/venv/bin/python -m py_compile config.py security.py minecraft_status.py rcon_client.py llm_client.py mc_watcher.py bot.py
+ExecStartPre=/opt/ai-rcon-bot/venv/bin/python -m py_compile config.py security.py minecraft_status.py rcon_client.py tickets.py llm_client.py mc_watcher.py bot.py
 ExecStartPre=/opt/ai-rcon-bot/venv/bin/python -c 'import config'
 ExecStart=/opt/ai-rcon-bot/venv/bin/python /opt/ai-rcon-bot/bot.py
 Restart=on-failure

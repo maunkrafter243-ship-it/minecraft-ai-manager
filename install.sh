@@ -14,7 +14,7 @@ if ! id aeronafftik >/dev/null 2>&1; then
     useradd --system --user-group --home-dir /var/lib/aeronafftik --shell /usr/sbin/nologin aeronafftik
 fi
 install -d -m 0755 "$target" "$target/models"
-install -m 0644 config.py security.py minecraft_status.py rcon_client.py llm_client.py mc_watcher.py bot.py requirements.txt "$target/"
+install -m 0644 config.py security.py minecraft_status.py rcon_client.py tickets.py llm_client.py mc_watcher.py bot.py requirements.txt "$target/"
 if [[ ! -e $target/.env ]]; then
     install -m 0640 -o root -g aeronafftik .env.example "$target/.env"
 fi

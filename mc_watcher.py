@@ -31,7 +31,7 @@ class LogCursor:
         return complete.splitlines()[-100:]
 
 
-async def watch(minecraft, assistant, send_to_discord):
+async def watch(minecraft, assistant, send_to_discord, game_report):
     cursor = LogCursor()
     questions = asyncio.Queue(maxsize=3)
     reports = asyncio.Queue(maxsize=20)
@@ -42,9 +42,10 @@ async def watch(minecraft, assistant, send_to_discord):
                 for line in cursor.update(await minecraft.latest_log()):
                     if match := CHAT.search(line):
                         player, message = match.groups()
-                        if REPORT.search(message) and not reports.full():
-                            await send_to_discord(f"Жалоба из Minecraft · {player}: {message}")
-                            reports.put_nowait(player)
+                        if REPORT.search(message):
+                            number = await game_report(player, message)
+                            if not reports.full():
+                                reports.put_nowait((player, number))
                             continue
                         await send_to_discord(f"{player}: {message}")
                         address = re.match(r"^(?:!ai\s+|бот[, :]\s*|aeronafftik[, :]\s*)", message, re.I)
@@ -76,9 +77,9 @@ async def watch(minecraft, assistant, send_to_discord):
 
     async def acknowledge_reports():
         while True:
-            player = await reports.get()
+            player, number = await reports.get()
             try:
-                await minecraft.tellraw(player, "Передал сообщение в Discord. Если можешь, уточни где и когда это случилось.")
+                await minecraft.tellraw(player, f"Заявка #{number} передана в Discord. Если можешь, уточни где и когда это случилось.")
             except Exception as error:
                 logging.warning("Подтверждение жалобы: %s", type(error).__name__)
 

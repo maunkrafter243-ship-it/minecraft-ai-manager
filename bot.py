@@ -12,6 +12,8 @@ from discord.ext import tasks
 import config
 from llm_client import Assistant
 from mc_watcher import watch
+from minecraft_status import players as status_players
+from tickets import Tickets
 from rcon_client import Minecraft
 from security import is_admin, tick_request, world_request
 
@@ -55,6 +57,8 @@ class Bot(discord.Client):
         self.status_message = None
 
     async def setup_hook(self):
+        config.STATE_DIR.mkdir(parents=True, exist_ok=True)
+        self.tickets = await asyncio.to_thread(Tickets, config.STATE_DIR / "tickets.sqlite3")
         guild = discord.Object(id=config.GUILD_ID)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
@@ -81,11 +85,16 @@ class Bot(discord.Client):
 
     async def run_watcher(self):
         await self.wait_until_ready()
-        await watch(self.minecraft, self.assistant, self.send_to_discord)
+        await watch(self.minecraft, self.assistant, self.send_to_discord, self.game_report)
 
     async def send_to_discord(self, content):
         channel = await self.channel(config.CHAT_CHANNEL_ID)
         await channel.send(discord.utils.escape_markdown(content[:1000]))
+
+    async def game_report(self, player, text):
+        number, _ = await asyncio.to_thread(self.tickets.register, f"minecraft:{player.lower()}", player)
+        await self.send_to_discord(f"Жалоба #{number} из Minecraft · {player}: {text}")
+        return number
 
     async def command_result(self, member, command, source, success=None):
         try:
@@ -160,6 +169,12 @@ class Bot(discord.Client):
                 await message.reply("Опиши, пожалуйста, что на вложении и с чем нужна помощь.", mention_author=False)
             return
 
+        if support:
+            number, created = await asyncio.to_thread(
+                self.tickets.register, f"discord:{channel.id}", message.jump_url
+            )
+            if created:
+                await channel.send(f"Заявка #{number} добавлена в очередь поддержки.")
         async with channel.typing():
             answer = await self.ai_answer(channel.id, message.author, prompt, support=support)
         await message.reply(answer, mention_author=False)
@@ -325,6 +340,67 @@ async def ai(interaction: discord.Interaction, question: str = ""):
     await interaction.response.defer(thinking=True)
     answer = await bot.ai_answer(interaction.channel_id, interaction.user, question, support=bot.in_support(interaction.channel))
     await interaction.followup.send(answer, allowed_mentions=NO_MENTIONS)
+
+
+tech = app_commands.Group(name="tech", description="Диагностика и очередь техподдержки")
+bot.tree.add_command(tech)
+
+
+@tech.command(name="status", description="Проверить панель, игровой порт, RCON и модель")
+async def tech_status(interaction: discord.Interaction):
+    if not is_admin(interaction.user):
+        await interaction.response.send_message("Команда доступна сотрудникам с правами администратора.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    async def model_health():
+        url = config.LLM_URL.removesuffix("/v1/chat/completions") + "/health"
+        async with bot.session.get(url) as response:
+            response.raise_for_status()
+
+    panel, game, rcon, model = await asyncio.gather(
+        bot.minecraft.resources(),
+        status_players(config.MC_STATUS_HOST, config.MC_STATUS_PORT),
+        bot.minecraft.admin_command(interaction.user, "list", "tech-status"),
+        model_health(),
+        return_exceptions=True,
+    )
+    panel_status = "Нет ответа" if isinstance(panel, Exception) else panel["state"] or "Метрики доступны"
+    game_status = "Нет данных" if isinstance(game, Exception) else f"Игроков: {game[0]}"
+    rcon_status = "Нет ответа" if isinstance(rcon, Exception) else "Команда list получила ответ"
+    model_status = "Недоступна" if isinstance(model, Exception) else "Готова"
+    await interaction.followup.send(
+        f"**Панель** · {panel_status}\n**Minecraft Java** · {game_status}\n"
+        f"**RCON** · {rcon_status}\n**Модель** · {model_status}",
+        ephemeral=True,
+    )
+
+
+@tech.command(name="tickets", description="Показать активные заявки")
+async def tech_tickets(interaction: discord.Interaction):
+    if not is_admin(interaction.user):
+        await interaction.response.send_message("Очередь доступна администраторам.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    rows = await asyncio.to_thread(bot.tickets.active)
+    labels = {"open": "Новая", "working": "В работе"}
+    text = "\n".join(f"#{number} · {labels[status]} · {subject}" for number, subject, status in rows)
+    await interaction.followup.send(text or "Активных заявок нет.", ephemeral=True)
+
+
+@tech.command(name="ticket", description="Взять заявку в работу или закрыть её")
+@app_commands.choices(status=[
+    app_commands.Choice(name="В работе", value="working"),
+    app_commands.Choice(name="Закрыта", value="closed"),
+])
+async def tech_ticket(interaction: discord.Interaction, number: int, status: app_commands.Choice[str]):
+    if not is_admin(interaction.user):
+        await interaction.response.send_message("Менять статус могут администраторы.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    changed = await asyncio.to_thread(bot.tickets.update, number, status.value, interaction.user.id)
+    text = f"Заявка #{number} · {status.name}" if changed else "Активная заявка с таким номером и другим статусом не найдена."
+    await interaction.followup.send(text, ephemeral=True)
 
 
 @bot.tree.error
