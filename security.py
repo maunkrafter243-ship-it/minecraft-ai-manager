@@ -11,8 +11,8 @@ ITEM_COUNT = r"(?:[1-9]|[1-5][0-9]|6[0-4])"
 SURVIVAL = re.compile(rf"gamemode survival {PLAYER_NAME}")
 START_REQUEST = re.compile(r"(?:запусти|включи) сервер[.!]?", re.I)
 GIVE_REQUEST = re.compile(
-    rf"(?:выдай|дай)\s+игроку\s+({PLAYER_NAME})\s+предмет\s+({ITEM_ID})(?:\s+({ITEM_COUNT}))?[.!]?",
-    re.I | re.ASCII,
+    rf"(?:выдай|дай|выдать)\s+(?:игроку\s+)?({PLAYER_NAME})\s+(?:предмет\s+)?({ITEM_ID})(?:\s+({ITEM_COUNT}))?[.!]?",
+    re.I,
 )
 
 ALLOWED = re.compile(
@@ -60,7 +60,7 @@ def world_request(text):
 TICK_REQUEST = re.compile(
     r"(?:привет[ ,!.]+)?(?:сделай|поставь|установи|измени)\s+"
     r"(?:tick[ -]?rate|тик[ -]?рейт)\s+(?:на\s+)?([0-9]{1,5})[.! ]*",
-    re.IGNORECASE | re.ASCII,
+    re.IGNORECASE,
 )
 
 
@@ -70,9 +70,9 @@ def tick_request(text):
 
 
 GAMEMODE_REQUEST = re.compile(
-    r"(?:включи|поставь|установи)\s+(?:игроку\s+)?([A-Za-z0-9_]{1,16})\s+"
-    r"(?:режим(?:\s+игры)?\s+)?(выживания|креатив(?:а)?|творчества|наблюдателя|spectator)[.!?]?",
-    re.IGNORECASE | re.ASCII,
+    r"(?:включи|поставь|установи|сделай|переключи)\s+(?:игроку\s+)?([A-Za-z0-9_]{1,16})\s+"
+    r"(?:режим(?:\s+игры)?\s+)?(выживания|выживание|survival|креатив(?:а)?|творчества|creative|наблюдателя|наблюдатель|spectator)[.!?]?",
+    re.IGNORECASE,
 )
 
 
@@ -80,9 +80,9 @@ def gamemode_request(text):
     match = GAMEMODE_REQUEST.fullmatch(text.strip())
     if match:
         mode_name = match[2].casefold()
-        if mode_name == "выживания":
+        if mode_name in {"выживания", "выживание", "survival"}:
             mode = "survival"
-        elif mode_name in {"наблюдателя", "spectator"}:
+        elif mode_name in {"наблюдателя", "наблюдатель", "spectator"}:
             mode = "spectator"
         else:
             mode = "creative"

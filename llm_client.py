@@ -13,7 +13,7 @@ CAPABILITIES = """**Aeronafftik — команды и возможности**
 
 **Оператор и администратор.** /tech start или «запусти сервер» — только если панель подтверждает, что сервер выключен. /tech survival player:ник или «включи игроку Ник режим выживания».
 
-**Администратор.** /tech status, /tech tickets и /tech ticket number:номер status:статус. /rcon command:команда принимает list, time query day|daytime|gametime, time set day|night, tick rate 1–100, gamemode survival|creative|spectator Ник и give Ник namespace:id [1–64]. Примеры: «сделай день», «сделай тикрейт на 20», «включи игроку Ник режим креатив», «выдай игроку Ник предмет minecraft:bread 3».
+**Администратор.** /tech status, /tech tickets и /tech ticket number:номер status:статус. /rcon command:команда принимает list, time query day|daytime|gametime, time set day|night, tick rate 1–100, gamemode survival|creative|spectator Ник и give Ник namespace:id [1–64]. Примеры: «сделай день», «сделай тикрейт на 20», «включи игроку Ник режим креатив», «дай Ник minecraft:bread 3».
 
 **Отправка.** Сообщения из канала моста идут в Minecraft от Discord с подписью автора; ответы на игровые вопросы и подтверждения жалоб идут игроку. «Напиши в новости что сегодня хороший день» публикует оформленный пост в настроенном канале новостей по запросу администратора. Свободный текст новости можно подготовить как черновик.
 """

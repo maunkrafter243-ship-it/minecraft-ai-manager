@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 
 from security import gamemode_request, tick_request, world_request
 
@@ -10,9 +11,34 @@ EVENT = re.compile(r"(?:^|: )([A-Za-z0-9_]{1,16}) (joined|left) the game$")
 
 REPORT = re.compile(
     r"^!(?:report|жалоба)\s+|\b(?:жалоб[аыу]|грифер\w*|читер\w*|"
-    r"лаг(?:ает|ают|и)|краш\w*|не могу зайти|сервер завис)\b",
+    r"лаг(?:ает|ают|и|учий)|лаганул\w*|фриз(?:ит|ы|итcя)|краш\w*|"
+    r"не могу (?:зайти|подключиться)|не пускает|таймаут|вылета(?:ет|ю)|"
+    r"(?:сервер|мир) (?:завис\w*|упал|тормозит|не отвечает)|"
+    r"(?:пропал\w*|исчез\w*) (?:весь )?(?:инвентар\w*|дирижабл\w*|предмет\w*)|"
+    r"низк\w* (?:tps|тпс)|высок\w* пинг)\b",
     re.I,
 )
+SERVER_LOG = re.compile(
+    r"^\[(?P<time>\d\d:\d\d:\d\d)\] \[[^\]\r\n]+/(?P<level>WARN|ERROR|FATAL)\]"
+    r"(?: \[[^\]\r\n]*\])?: ?(?P<body>.*)$"
+)
+EXCEPTION_NAME = re.compile(r"\b([A-Za-z][A-Za-z0-9]*(?:Exception|Error))\b")
+
+
+def server_alert(line):
+    match = SERVER_LOG.match(line)
+    if not match:
+        return None
+    clock, level, body = match.groups()
+    if "can't keep up" in body.casefold() or "running behind" in body.casefold():
+        issue = "Сервер отстаёт по тикам"
+    elif level in {"ERROR", "FATAL"}:
+        exception = EXCEPTION_NAME.search(body)
+        issue = f"Ошибка {exception[1]}" if exception else "Ошибка в журнале сервера"
+    else:
+        return None
+    return issue, f"Minecraft · {level} · {clock} · {issue}"
+
 
 class LogCursor:
     def __init__(self):
@@ -35,8 +61,10 @@ async def watch(minecraft, assistant, send_to_discord, game_report):
     cursor = LogCursor()
     questions = asyncio.Queue(maxsize=3)
     reports = asyncio.Queue(maxsize=20)
+    alert_after = 0
 
     async def poll():
+        nonlocal alert_after
         while True:
             try:
                 for line in cursor.update(await minecraft.latest_log()):
@@ -51,6 +79,9 @@ async def watch(minecraft, assistant, send_to_discord, game_report):
                         address = re.match(r"^(?:!ai\s+|бот[, :]\s*|aeronafftik[, :]\s*)", message, re.I)
                         if address and not questions.full():
                             questions.put_nowait((player, message[address.end():]))
+                    elif (alert := server_alert(line)) and time.monotonic() >= alert_after:
+                        await send_to_discord(alert[1] + ". Подробности в журнале Minecraft.")
+                        alert_after = time.monotonic() + 60
                     elif match := EVENT.search(line):
                         player, event = match.groups()
                         action = "вошёл на сервер" if event == "joined" else "вышел с сервера"

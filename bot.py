@@ -101,6 +101,8 @@ class Bot(discord.Client):
             result = await self.minecraft.admin_command(member, command, source)
             if success and re.fullmatch(r"Set the time to [0-9]+[.!]?", result.strip(), re.I):
                 return success
+            if result.strip().rstrip(".").casefold() == "no player was found":
+                return "Minecraft не нашёл игрока. Проверь точный игровой ник и находится ли игрок на сервере."
             return result.strip()[:1500] or "Minecraft не вернул подтверждение выполнения."
         except PermissionError as error:
             return str(error)
@@ -263,7 +265,7 @@ class Bot(discord.Client):
             return "Запуск не подтверждён. Проверь состояние и права ключа Panel API."
 
     async def ai_answer(self, channel_id, member, prompt, *, support=False):
-        if re.match(r"^(?:выдай|выдать|дай\s+игроку)\b", prompt.strip(), re.I) and not any(
+        if re.match(r"^(?:выдай|выдать|дай)\s+(?:игроку\s+|[A-Za-z0-9_]{1,16}\s+[a-z0-9_.-]+:)", prompt.strip(), re.I) and not any(
             GIVE_REQUEST.fullmatch(part) for part in requested_actions(prompt)
         ):
             return "Формат: выдай игроку <ник> предмет <namespace:id> [число от 1 до 64]."
