@@ -226,18 +226,18 @@ class Bot(discord.Client):
         except Exception as error:
             logging.warning("Опрос панели: %s", error)
         state = report["state"] if report else None
-        rcon_issue = "связь или порт"
+        players_issue = "связь или порт"
         if state in (None, "running"):
             try:
                 count, names = await self.minecraft.players()
             except Exception as error:
                 if isinstance(error, ValueError):
-                    rcon_issue = str(error)
+                    players_issue = str(error)
                 elif isinstance(error, ConnectionError) and "аутентификацию" in str(error):
-                    rcon_issue = "пароль отклонён"
+                    players_issue = "пароль отклонён"
                 elif isinstance(error, TimeoutError):
-                    rcon_issue = "таймаут"
-                logging.warning("Опрос игроков RCON: %s (%s)", rcon_issue, type(error).__name__)
+                    players_issue = "таймаут"
+                logging.warning("Опрос игроков RCON: %s (%s)", players_issue, type(error).__name__)
         elif state in ("offline", "stopped"):
             count = 0
         running = state == "running" or count is not None and state is None
@@ -256,9 +256,9 @@ class Bot(discord.Client):
             label, color = "СТАТУС НЕИЗВЕСТЕН", discord.Color.orange()
         embed = discord.Embed(title=f"Aeronafftik · {label}", color=color, timestamp=now)
         if count is None:
-            players = f"RCON: {rcon_issue}" if running else "Нет данных"
+            players = f"Нет данных о количестве ({players_issue})" if running else "Нет данных"
         else:
-            players = f"{count} · " + (", ".join(names)[:990] or "—")
+            players = f"{count} · " + ", ".join(names)[:990] if names else str(count)
         embed.add_field(name="Игроки", value=players, inline=False)
         embed.add_field(name="Пик за сутки", value=str(peak), inline=False)
         if running and report:

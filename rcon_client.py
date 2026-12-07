@@ -6,6 +6,7 @@ import re
 import struct
 
 import config
+import minecraft_status
 from security import validate_rcon_call
 
 COLOR = re.compile(r"§[0-9a-fk-orx]", re.IGNORECASE)
@@ -67,6 +68,11 @@ class Minecraft:
         return await self._send(f"tellraw {target} {payload}")
 
     async def players(self):
+        try:
+            return await minecraft_status.players(config.MC_STATUS_HOST, config.MC_STATUS_PORT)
+        except (OSError, EOFError, ValueError) as error:
+            logging.warning("Игровой статус Minecraft: %s (%s). Проверяю RCON.", type(error).__name__, error)
+
         reply = COLOR.sub("", await self._send("list"))
         match = re.fullmatch(
             r"There are (\d+) of (?:a max(?:imum)? of )?\d+ players online[.:]?(?:\s*:\s*)?\s*(.*)",
@@ -107,7 +113,7 @@ class Minecraft:
             and value.lower() in {"running", "offline", "stopped", "starting", "stopping"}
         ), None)
         if state is None:
-            logging.info("Panel API: состояние отсутствует, проверяю через RCON")
+            logging.info("Panel API: состояние отсутствует, проверяю игровой статус")
 
         def metric(*keys):
             for key in keys:

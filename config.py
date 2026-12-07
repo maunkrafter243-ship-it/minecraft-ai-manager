@@ -36,6 +36,10 @@ NEWS_CHANNEL_ID = int(os.getenv("NEWS_CHANNEL_ID") or "0")
 RCON_HOST = required("RCON_HOST")
 RCON_PORT = positive("RCON_PORT")
 RCON_PASSWORD = required("RCON_PASSWORD")
+MC_STATUS_HOST = os.getenv("MC_STATUS_HOST") or RCON_HOST
+MC_STATUS_PORT = positive("MC_STATUS_PORT", "37218")
+if MC_STATUS_PORT > 65535:
+    raise ValueError("MC_STATUS_PORT должен быть не больше 65535")
 PANEL_URL = required("PANEL_URL").rstrip("/")
 panel = urlsplit(PANEL_URL)
 if panel.scheme != "https" or not panel.hostname or panel.username or panel.query or panel.fragment:
