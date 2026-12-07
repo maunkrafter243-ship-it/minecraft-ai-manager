@@ -15,10 +15,10 @@ from mc_watcher import watch
 from minecraft_status import players as status_players
 from tickets import Tickets
 from rcon_client import Minecraft
-from security import is_admin, gamemode_request, tick_request, world_request
+from security import GIVE_REQUEST, START_REQUEST, is_admin, gamemode_request, tick_request, world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
-ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши|включи|поставь|установи)\b)", re.I)
+ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши|включи|поставь|установи|выдай|дай|запусти)\b)", re.I)
 COMPLIMENT = re.compile(r"напиши(?:,)? что я красавчик", re.I)
 GOOD_DAY_NEWS = re.compile(r"напиши в новости(?:,)? что сегодня хороший день(?: только красиво)?", re.I)
 
@@ -29,7 +29,7 @@ def requested_actions(prompt):
 
 
 def has_action(text):
-    return bool(gamemode_request(text) or tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
+    return bool(START_REQUEST.fullmatch(text) or GIVE_REQUEST.fullmatch(text) or gamemode_request(text) or tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
 
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -253,14 +253,32 @@ class Bot(discord.Client):
             logging.warning("Публикация новости: %s", type(error).__name__)
             return "Публикация не удалась. Проверь канал и права бота на отправку сообщений и эмбедов."
 
+    async def start_result(self, member):
+        try:
+            return await self.minecraft.start_if_offline(member)
+        except PermissionError as error:
+            return str(error)
+        except Exception as error:
+            logging.warning("Запуск Minecraft: %s", error)
+            return "Запуск не подтверждён. Проверь состояние и права ключа Panel API."
+
     async def ai_answer(self, channel_id, member, prompt, *, support=False):
-        if re.match(r"^(?:выдай|выдать|дай\s+игроку)\b", prompt.strip(), re.I):
-            return "Выдача предметов через Discord-бота отключена."
+        if re.match(r"^(?:выдай|выдать|дай\s+игроку)\b", prompt.strip(), re.I) and not any(
+            GIVE_REQUEST.fullmatch(part) for part in requested_actions(prompt)
+        ):
+            return "Формат: выдай игроку <ник> предмет <namespace:id> [число от 1 до 64]."
         parts = requested_actions(prompt)
         if any(map(has_action, parts)):
             results = []
             for part in dict.fromkeys(parts):
-                if game_mode := gamemode_request(part):
+                if START_REQUEST.fullmatch(part):
+                    results.append(await self.start_result(member))
+                elif grant := GIVE_REQUEST.fullmatch(part):
+                    player, item, count = grant.groups()
+                    results.append(await self.command_result(
+                        member, f"give {player} {item} {count or 1}", "give-request"
+                    ))
+                elif game_mode := gamemode_request(part):
                     mode, player = game_mode
                     results.append(await self.command_result(
                         member, f"gamemode {mode} {player}", "gamemode-request"
@@ -408,6 +426,12 @@ async def ai(interaction: discord.Interaction, question: str = ""):
 
 tech = app_commands.Group(name="tech", description="Диагностика и очередь техподдержки")
 bot.tree.add_command(tech)
+
+
+@tech.command(name="start", description="Запустить Minecraft, если панель подтверждает, что он выключен")
+async def tech_start(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.followup.send(await bot.start_result(interaction.user), ephemeral=True)
 
 
 @tech.command(name="survival", description="Включить выживание конкретному игроку Minecraft")

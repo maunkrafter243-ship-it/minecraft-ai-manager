@@ -4,10 +4,11 @@ import logging
 import math
 import re
 import struct
+import time
 
 import config
 import minecraft_status
-from security import validate_rcon_call
+from security import access_level, validate_rcon_call
 
 COLOR = re.compile(r"§[0-9a-fk-orx]", re.IGNORECASE)
 PLAYER = re.compile(r"[A-Za-z0-9_]{1,16}")
@@ -17,6 +18,8 @@ class Minecraft:
     def __init__(self, http):
         self.http = http
         self.lock = asyncio.Lock()
+        self.power_lock = asyncio.Lock()
+        self.start_requested_until = 0
 
     @staticmethod
     async def _packet(reader):
@@ -100,6 +103,28 @@ class Minecraft:
             if len(chunks) > 4_000_000:
                 raise ValueError("Ответ Panel API превышает лимит")
             return bytes(chunks)
+
+    async def start_if_offline(self, member):
+        if access_level(member) not in {"admin", "operator"}:
+            raise PermissionError("Твоя роль не разрешает запуск сервера.")
+        async with self.power_lock:
+            if time.monotonic() < self.start_requested_until:
+                return "Запуск уже запрошен. Дождись обновления статуса."
+            state = (await self.resources())["state"]
+            if state not in {"offline", "stopped"}:
+                if state is None:
+                    return "Панель не подтвердила, что сервер выключен."
+                return "Панель сообщает, что сервер работает или меняет состояние."
+            url = f"{config.PANEL_URL}/api/client/servers/{config.SERVER_ID}/power"
+            headers = {"Authorization": f"Bearer {config.PANEL_API_KEY}"}
+            async with self.http.post(
+                url, headers=headers, json={"signal": "start"}, allow_redirects=False
+            ) as response:
+                if response.status not in {200, 202, 204}:
+                    raise RuntimeError(f"Panel API HTTP {response.status}")
+            self.start_requested_until = time.monotonic() + 60
+            logging.info("Запуск Minecraft запрошен участником %s", member.id)
+            return "Панель приняла запрос на запуск. Готовность сервера появится в статусе."
 
     async def resources(self):
         data = json.loads(await self.panel("resources"))
