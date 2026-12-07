@@ -240,6 +240,8 @@ class Bot(discord.Client):
             return "Публикация не удалась. Проверь канал и права бота на отправку сообщений и эмбедов."
 
     async def ai_answer(self, channel_id, member, prompt, *, support=False):
+        if re.match(r"^(?:выдай|выдать|дай\s+игроку)\b", prompt.strip(), re.I):
+            return "Выдача предметов через Discord-бота отключена."
         parts = requested_actions(prompt)
         if any(map(has_action, parts)):
             results = []

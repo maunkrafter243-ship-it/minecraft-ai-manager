@@ -4,7 +4,7 @@ import re
 import config
 
 # Любая команда за пределами этого списка запрещена, включая варианты с namespace.
-ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night))|tick rate (?:[1-9][0-9]?|100)|gamemode (?:survival|creative) [A-Za-z0-9_]{1,16})", re.ASCII)
+ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night))|tick rate (?:[1-9][0-9]?|100)|gamemode (?:survival|creative|spectator) [A-Za-z0-9_]{1,16})", re.ASCII)
 
 
 def is_admin(member):
@@ -52,7 +52,7 @@ def tick_request(text):
 
 GAMEMODE_REQUEST = re.compile(
     r"(?:включи|поставь|установи)\s+(?:игроку\s+)?([A-Za-z0-9_]{1,16})\s+"
-    r"(?:режим(?:\s+игры)?\s+)?(выживания|креатив(?:а)?|творчества)[.!?]?",
+    r"(?:режим(?:\s+игры)?\s+)?(выживания|креатив(?:а)?|творчества|наблюдателя|spectator)[.!?]?",
     re.IGNORECASE | re.ASCII,
 )
 
@@ -60,6 +60,12 @@ GAMEMODE_REQUEST = re.compile(
 def gamemode_request(text):
     match = GAMEMODE_REQUEST.fullmatch(text.strip())
     if match:
-        mode = "survival" if match[2].lower() == "выживания" else "creative"
+        mode_name = match[2].casefold()
+        if mode_name == "выживания":
+            mode = "survival"
+        elif mode_name in {"наблюдателя", "spectator"}:
+            mode = "spectator"
+        else:
+            mode = "creative"
         return mode, match[1]
     return None
