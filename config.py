@@ -44,7 +44,8 @@ if not SERVER_ID.isascii() or not SERVER_ID.replace("-", "").isalnum():
 ADMIN_USER_IDS = ids("ADMIN_USER_IDS")
 ADMIN_ROLE_IDS = ids("ADMIN_ROLE_IDS")
 RAM_MIB = positive("RAM_MIB")
-DISK_BYTES = 60_000_000_000
+CPU_PERCENT = positive("CPU_PERCENT", "500")
+DISK_GIB = positive("DISK_GIB", "40")
 TIMEZONE = ZoneInfo(os.getenv("TIMEZONE", "Asia/Yekaterinburg"))
 STATE_DIR = Path(os.getenv("STATE_DIRECTORY", "/var/lib/aeronafftik"))
 LLM_URL = "http://127.0.0.1:8080/v1/chat/completions"

@@ -86,14 +86,8 @@ class Bot(discord.Client):
             return
         content = message.content
         if content.startswith(("!ai ", "/ai ")):
-            try:
-                answer = await self.assistant.answer(("discord", message.channel.id), content[4:])
-                if match := RCON_TAG.search(answer):
-                    result = await self.command_result(message.author, match[1], "llm")
-                    answer = f"{RCON_TAG.sub('', answer).strip()}\n{result}".strip()
-            except Exception as error:
-                logging.warning("Discord ИИ: %s", type(error).__name__)
-                answer = "Помощник временно недоступен."
+            async with message.channel.typing():
+                answer = await self.ai_answer(message.channel.id, message.author, content[4:])
             await message.reply(answer, mention_author=False)
         elif content.startswith(("!", "/")):
             result = await self.command_result(message.author, content[1:], "prefix")
@@ -105,35 +99,61 @@ class Bot(discord.Client):
                 logging.warning("Discord → Minecraft: %s", type(error).__name__)
                 await message.reply("Игровой чат временно недоступен.", mention_author=False)
 
+    async def ai_answer(self, channel_id, member, prompt):
+        try:
+            answer = await self.assistant.answer(("discord", channel_id), prompt)
+            if match := RCON_TAG.search(answer):
+                result = await self.command_result(member, match[1], "llm")
+                answer = f"{RCON_TAG.sub('', answer).strip()}\n{result}".strip()
+            return answer
+        except Exception as error:
+            status = getattr(error, "status", None)
+            logging.warning("Discord ИИ: %s, HTTP=%s", type(error).__name__, status)
+            return "Помощник временно недоступен. Попробуй позже."
+
     async def build_status(self):
-        count, names, metrics = 0, [], None
+        count, names, report = None, [], None
         try:
             report = await self.minecraft.resources()
-            if report["current_state"] == "running":
-                resources = report["resources"]
-                values = [float(resources[field]) for field in ("cpu_absolute", "memory_bytes", "disk_bytes")]
-                metrics = [
-                    ("CPU", values[0], 700, "%"),
-                    ("ОЗУ", values[1] / 2**20, config.RAM_MIB, " МиБ"),
-                    ("Диск", values[2] / 10**9, config.DISK_BYTES / 10**9, " ГБ"),
-                ]
-                count, names = await self.minecraft.players()
         except Exception as error:
-            metrics = None
-            logging.warning("Опрос Minecraft: %s", type(error).__name__)
+            logging.warning("Опрос панели: %s", error)
+        running = bool(report and report["state"] == "running")
+        if running:
+            try:
+                count, names = await self.minecraft.players()
+            except Exception as error:
+                logging.warning("Опрос игроков RCON: %s", type(error).__name__)
+        elif report:
+            count = 0
         now = datetime.now(config.TIMEZONE)
         date = now.date().isoformat()
-        peak = max(count, self.state.get("peak", 0) if self.state.get("date") == date else 0)
+        peak = max(count or 0, self.state.get("peak", 0) if self.state.get("date") == date else 0)
         self.state.update(date=date, peak=peak)
-        embed = discord.Embed(
-            title=f"Aeronafftik · {'ОНЛАЙН' if metrics else 'ОФЛАЙН'}",
-            color=discord.Color.green() if metrics else discord.Color.red(),
-            timestamp=now,
-        )
-        embed.add_field(name="Игроки", value=f"{count}\n" + (", ".join(names)[:990] or "—"), inline=False)
+        if running:
+            label, color = "ОНЛАЙН", discord.Color.green()
+        elif report:
+            label, color = "ОФЛАЙН", discord.Color.red()
+        else:
+            label, color = "ПАНЕЛЬ НЕДОСТУПНА", discord.Color.orange()
+        embed = discord.Embed(title=f"Aeronafftik · {label}", color=color, timestamp=now)
+        if count is None:
+            players = "RCON недоступен" if running else "Нет данных"
+        else:
+            players = f"{count} · " + (", ".join(names)[:990] or "—")
+        embed.add_field(name="Игроки", value=players, inline=False)
         embed.add_field(name="Пик за сутки", value=str(peak), inline=False)
-        for label, value, limit, unit in metrics or []:
-            embed.add_field(name=label, value=f"`{bar(value, limit)}` {value:.1f} / {limit:g}{unit}", inline=False)
+        if running:
+            for field, name, scale, limit, unit in (
+                ("cpu", "CPU", 1, config.CPU_PERCENT, "%"),
+                ("memory", "ОЗУ", 2**30, config.RAM_MIB / 1024, " ГиБ"),
+                ("disk", "Диск", 2**30, config.DISK_GIB, " ГиБ"),
+            ):
+                value = report[field]
+                if value is not None:
+                    value /= scale
+                    embed.add_field(
+                        name=name, value=f"`{bar(value, limit)}` {value:.2f} / {limit:g}{unit}"
+                    )
         embed.set_footer(text="Последний опрос")
         return embed
 
@@ -172,6 +192,14 @@ class Bot(discord.Client):
 
 
 bot = Bot()
+
+
+@bot.tree.command(name="ai", description="Задать вопрос помощнику Aeronafftik")
+@app_commands.describe(question="Что хочешь спросить?")
+async def ai(interaction: discord.Interaction, question: str):
+    await interaction.response.defer(thinking=True)
+    answer = await bot.ai_answer(interaction.channel_id, interaction.user, question)
+    await interaction.followup.send(answer, allowed_mentions=NO_MENTIONS)
 
 
 @bot.tree.command(name="rcon", description="Выполнить разрешённую команду Minecraft")

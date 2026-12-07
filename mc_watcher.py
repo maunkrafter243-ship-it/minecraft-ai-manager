@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 
-CHAT = re.compile(r"(?:^|: )<([A-Za-z0-9_]{1,16})> (.+)$")
+CHAT = re.compile(r"(?:^|: )(?:\[Not Secure\] )?<([A-Za-z0-9_]{1,16})> (.+)$")
 EVENT = re.compile(r"(?:^|: )([A-Za-z0-9_]{1,16}) (joined|left) the game$")
 
 

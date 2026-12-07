@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import re
 import struct
 
@@ -89,7 +90,27 @@ class Minecraft:
             return bytes(chunks)
 
     async def resources(self):
-        return json.loads(await self.panel("resources"))["attributes"]
+        data = json.loads(await self.panel("resources"))
+        attributes = data.get("attributes", data.get("data", data))
+        attributes = attributes.get("attributes", attributes)
+        resources = attributes.get("resources", attributes)
+        state = attributes.get("current_state", attributes.get("state"))
+        if not isinstance(state, str):
+            raise ValueError(f"В ответе Panel API нет состояния (поля: {', '.join(attributes)})")
+
+        def metric(*keys):
+            for key in keys:
+                value = resources.get(key)
+                if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
+                    return value
+            return None
+
+        return {
+            "state": state.lower(),
+            "cpu": metric("cpu_absolute", "cpu_percent", "cpu"),
+            "memory": metric("memory_bytes", "memory"),
+            "disk": metric("disk_bytes", "disk"),
+        }
 
     async def latest_log(self):
         return (await self.panel("files/contents?file=%2Flogs%2Flatest.log")).decode("utf-8", "replace")
