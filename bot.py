@@ -117,24 +117,28 @@ class Bot(discord.Client):
             report = await self.minecraft.resources()
         except Exception as error:
             logging.warning("Опрос панели: %s", error)
-        running = bool(report and report["state"] == "running")
-        if running:
+        state = report["state"] if report else None
+        if state in (None, "running"):
             try:
                 count, names = await self.minecraft.players()
             except Exception as error:
                 logging.warning("Опрос игроков RCON: %s", type(error).__name__)
-        elif report:
+        elif state in ("offline", "stopped"):
             count = 0
+        running = state == "running" or count is not None and state is None
         now = datetime.now(config.TIMEZONE)
         date = now.date().isoformat()
         peak = max(count or 0, self.state.get("peak", 0) if self.state.get("date") == date else 0)
         self.state.update(date=date, peak=peak)
         if running:
             label, color = "ОНЛАЙН", discord.Color.green()
-        elif report:
+        elif state in ("offline", "stopped"):
             label, color = "ОФЛАЙН", discord.Color.red()
+        elif state in ("starting", "stopping"):
+            label = "ЗАПУСКАЕТСЯ" if state == "starting" else "ОСТАНАВЛИВАЕТСЯ"
+            color = discord.Color.orange()
         else:
-            label, color = "ПАНЕЛЬ НЕДОСТУПНА", discord.Color.orange()
+            label, color = "СТАТУС НЕИЗВЕСТЕН", discord.Color.orange()
         embed = discord.Embed(title=f"Aeronafftik · {label}", color=color, timestamp=now)
         if count is None:
             players = "RCON недоступен" if running else "Нет данных"
@@ -142,7 +146,7 @@ class Bot(discord.Client):
             players = f"{count} · " + (", ".join(names)[:990] or "—")
         embed.add_field(name="Игроки", value=players, inline=False)
         embed.add_field(name="Пик за сутки", value=str(peak), inline=False)
-        if running:
+        if running and report:
             for field, name, scale, limit, unit in (
                 ("cpu", "CPU", 1, config.CPU_PERCENT, "%"),
                 ("memory", "ОЗУ", 2**30, config.RAM_MIB / 1024, " ГиБ"),
@@ -196,10 +200,29 @@ bot = Bot()
 
 @bot.tree.command(name="ai", description="Задать вопрос помощнику Aeronafftik")
 @app_commands.describe(question="Что хочешь спросить?")
-async def ai(interaction: discord.Interaction, question: str):
+async def ai(interaction: discord.Interaction, question: str = ""):
+    if not question.strip():
+        await interaction.response.send_message(
+            "Добавь вопрос в поле question. Если поля нет, обнови Discord (Ctrl+R на ПК).",
+            ephemeral=True,
+        )
+        return
     await interaction.response.defer(thinking=True)
     answer = await bot.ai_answer(interaction.channel_id, interaction.user, question)
     await interaction.followup.send(answer, allowed_mentions=NO_MENTIONS)
+
+
+@bot.tree.error
+async def command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.CommandSignatureMismatch):
+        message = "У Discord старая версия команды. Обнови Discord (Ctrl+R на ПК) и выбери команду заново."
+    else:
+        logging.warning("Команда Discord: %s", type(error).__name__)
+        message = "Команда временно недоступна."
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)
 
 
 @bot.tree.command(name="rcon", description="Выполнить разрешённую команду Minecraft")

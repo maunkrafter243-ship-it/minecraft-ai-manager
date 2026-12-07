@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import math
 import re
 import struct
@@ -94,9 +95,15 @@ class Minecraft:
         attributes = data.get("attributes", data.get("data", data))
         attributes = attributes.get("attributes", attributes)
         resources = attributes.get("resources", attributes)
-        state = attributes.get("current_state", attributes.get("state"))
-        if not isinstance(state, str):
-            raise ValueError(f"В ответе Panel API нет состояния (поля: {', '.join(attributes)})")
+        state = next((
+            value.lower()
+            for section in (attributes, resources, data)
+            for key in ("current_state", "state", "status")
+            if isinstance(value := section.get(key), str)
+            and value.lower() in {"running", "offline", "stopped", "starting", "stopping"}
+        ), None)
+        if state is None:
+            logging.info("Panel API: состояние отсутствует, проверяю через RCON")
 
         def metric(*keys):
             for key in keys:
@@ -106,7 +113,7 @@ class Minecraft:
             return None
 
         return {
-            "state": state.lower(),
+            "state": state,
             "cpu": metric("cpu_absolute", "cpu_percent", "cpu"),
             "memory": metric("memory_bytes", "memory"),
             "disk": metric("disk_bytes", "disk"),
