@@ -101,6 +101,12 @@ class Bot(discord.Client):
         if message.author.bot or not message.guild or message.guild.id != config.GUILD_ID:
             return
         content = message.content
+        if not content.strip():
+            return
+        permissions = message.channel.permissions_for(message.guild.me)
+        can_send = permissions.send_messages_in_threads if isinstance(message.channel, discord.Thread) else permissions.send_messages
+        if not permissions.view_channel or not can_send:
+            return
         if content.startswith(("!ai ", "/ai ")):
             async with message.channel.typing():
                 answer = await self.ai_answer(message.channel.id, message.author, content[4:])
@@ -110,21 +116,22 @@ class Bot(discord.Client):
             result = await self.command_result(message.author, content[1:], "prefix")
             await message.reply(result, mention_author=False)
             return
-        if self.user in message.mentions or message.channel.id == config.AI_CHANNEL_ID or has_action(requested_actions(content)[0]) or (
-            config.AI_ALL_CHANNELS and (content.rstrip().endswith("?") or content.lower().startswith(("бот,", "бот:")))
+        if message.channel.id == config.CHAT_CHANNEL_ID:
+            try:
+                await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {content}")
+            except Exception as error:
+                logging.warning("Discord → Minecraft: %s", type(error).__name__)
+        if (
+            config.AI_ALL_CHANNELS
+            or self.user in message.mentions
+            or message.channel.id == config.AI_CHANNEL_ID
+            or has_action(requested_actions(content)[0])
         ):
             prompt = re.sub(rf"<@!?{self.user.id}>", "", content).strip()
             if prompt:
                 async with message.channel.typing():
                     answer = await self.ai_answer(message.channel.id, message.author, prompt)
                 await message.reply(answer, mention_author=False)
-            return
-        if message.channel.id == config.CHAT_CHANNEL_ID and content:
-            try:
-                await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {content}")
-            except Exception as error:
-                logging.warning("Discord → Minecraft: %s", type(error).__name__)
-                await message.reply("Игровой чат временно недоступен.", mention_author=False)
 
     async def publish_good_day(self, member):
         if not is_admin(member):
