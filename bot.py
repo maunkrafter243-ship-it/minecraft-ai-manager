@@ -14,7 +14,7 @@ from llm_client import CAPABILITIES, Assistant, support_fallback
 from mc_watcher import watch
 from minecraft_status import players as status_players
 from tickets import Tickets
-from rcon_client import Minecraft
+from rcon_client import PLAYER, Minecraft, MinecraftChatError
 from security import GIVE_REQUEST, START_REQUEST, is_admin, gamemode_request, tick_request, world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
@@ -449,6 +449,31 @@ async def tech_survival(interaction: discord.Interaction, player: str):
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     result = await bot.command_result(interaction.user, f"gamemode survival {player}", "tech-survival")
+    await interaction.followup.send(result, ephemeral=True)
+
+
+@tech.command(name="chat_test", description="Отправить тестовое сообщение игроку Minecraft")
+@app_commands.describe(player="Точный ник игрока, который сейчас в Minecraft")
+async def tech_chat_test(interaction: discord.Interaction, player: str):
+    if not is_admin(interaction.user):
+        await interaction.response.send_message("Команда доступна администратору.", ephemeral=True)
+        return
+    if not PLAYER.fullmatch(player):
+        await interaction.response.send_message("Укажи точный игровой ник.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        reply = await bot.minecraft.tellraw(player, "[Aeronafftik] Проверка связи. Если видишь это, ответ в Minecraft дошёл.")
+    except MinecraftChatError as error:
+        result = f"Minecraft отклонил сообщение: {error}"
+    except Exception as error:
+        logging.warning("Проверка чата Minecraft: %s", type(error).__name__)
+        result = f"Отправка по RCON не подтверждена ({type(error).__name__})."
+    else:
+        if reply:
+            result = f"Ответ Minecraft: {reply[:500]}. Проверь, появилось ли сообщение в игровом чате."
+        else:
+            result = "Minecraft вернул пустой ответ на tellraw. Проверь, появилось ли тестовое сообщение в игровом чате."
     await interaction.followup.send(result, ephemeral=True)
 
 

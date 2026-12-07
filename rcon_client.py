@@ -14,6 +14,17 @@ COLOR = re.compile(r"§[0-9a-fk-orx]", re.IGNORECASE)
 PLAYER = re.compile(r"[A-Za-z0-9_]{1,16}")
 
 
+class MinecraftChatError(RuntimeError):
+    """Minecraft explicitly rejected the chat command."""
+
+
+CHAT_REJECTION = re.compile(
+    r"no (?:player|entity) was found|unknown or incomplete command|unknown command|"
+    r"incorrect argument|invalid (?:chat component|json)|expected .+ at position|"
+    r"player .+ (?:not found|is offline)|no players? (?:found|matched)",
+    re.I,
+)
+
 class Minecraft:
     def __init__(self, http):
         self.http = http
@@ -69,7 +80,11 @@ class Minecraft:
             raise ValueError("Недопустимый получатель Minecraft")
         clean = COLOR.sub("", text)
         payload = json.dumps({"text": clean[:350], "color": "aqua"}, ensure_ascii=True)
-        return await self._send(f"tellraw {target} {payload}")
+        reply = COLOR.sub("", await self._send(f"tellraw {target} {payload}")).strip()
+        if CHAT_REJECTION.search(reply):
+            logging.warning("Minecraft отклонил tellraw для %s: %r", target, reply[:240])
+            raise MinecraftChatError(reply[:240])
+        return reply
 
     async def players(self):
         try:
