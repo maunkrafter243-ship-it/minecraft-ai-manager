@@ -1,0 +1,95 @@
+import asyncio
+import json
+import re
+import struct
+
+import config
+from security import validate_rcon_call
+
+COLOR = re.compile(r"§[0-9a-fk-orx]", re.IGNORECASE)
+PLAYER = re.compile(r"[A-Za-z0-9_]{1,16}")
+
+
+class Minecraft:
+    def __init__(self, http):
+        self.http = http
+        self.lock = asyncio.Lock()
+
+    @staticmethod
+    async def _packet(reader):
+        (size,) = struct.unpack("<i", await reader.readexactly(4))
+        if not 10 <= size <= 65_536:
+            raise ValueError("Недопустимый размер ответа RCON")
+        payload = await reader.readexactly(size)
+        request_id, packet_type = struct.unpack_from("<ii", payload)
+        if payload[-2:] != b"\0\0":
+            raise ValueError("Некорректный ответ RCON")
+        return request_id, packet_type, payload[8:-2]
+
+    @staticmethod
+    async def _request(writer, request_id, packet_type, text):
+        payload = struct.pack("<ii", request_id, packet_type) + text.encode() + b"\0\0"
+        writer.write(struct.pack("<i", len(payload)) + payload)
+        await writer.drain()
+
+    async def _send(self, command):
+        async with asyncio.timeout(7), self.lock:
+            reader, writer = await asyncio.open_connection(config.RCON_HOST, config.RCON_PORT)
+            try:
+                await self._request(writer, 1, 3, config.RCON_PASSWORD)
+                request_id, packet_type, _ = await self._packet(reader)
+                if (request_id, packet_type) == (1, 0):
+                    request_id, packet_type, _ = await self._packet(reader)
+                if (request_id, packet_type) != (1, 2):
+                    raise ConnectionError("Minecraft отклонил RCON-аутентификацию")
+                await self._request(writer, 2, 2, command)
+                parts = bytearray()
+                while True:
+                    request_id, packet_type, body = await self._packet(reader)
+                    if (request_id, packet_type) != (2, 0) or len(parts) > 65_536:
+                        raise ValueError("Некорректный RCON-ответ на команду")
+                    parts.extend(body)
+                    if len(body) < 4096:
+                        return parts.decode("utf-8", "replace")
+            finally:
+                writer.close()
+
+    async def admin_command(self, member, raw, source):
+        return await self._send(validate_rcon_call(member, raw, source))
+
+    async def tellraw(self, target, text):
+        if target != "@a" and not PLAYER.fullmatch(target):
+            raise ValueError("Недопустимый получатель Minecraft")
+        clean = COLOR.sub("", text)
+        payload = json.dumps({"text": clean[:350], "color": "aqua"}, ensure_ascii=True)
+        return await self._send(f"tellraw {target} {payload}")
+
+    async def players(self):
+        reply = COLOR.sub("", await self._send("list"))
+        match = re.fullmatch(r"There are (\d+) of a max of \d+ players online:\s*(.*)", reply.strip())
+        if not match:
+            raise ValueError("Неизвестный формат ответа Minecraft list")
+        return int(match[1]), [name.strip() for name in match[2].split(",") if name.strip()]
+
+    async def panel(self, endpoint):
+        base = f"{config.PANEL_URL}/api/client/servers/{config.SERVER_ID}"
+        headers = {"Authorization": f"Bearer {config.PANEL_API_KEY}", "Accept": "application/json"}
+        async with self.http.get(f"{base}/{endpoint}", headers=headers, allow_redirects=False) as response:
+            if response.status != 200:
+                raise RuntimeError(f"Panel API HTTP {response.status}")
+            data = await response.content.read(4_000_001)
+            # read(n) may return a partial chunk.
+            chunks = bytearray(data)
+            async for chunk in response.content.iter_chunked(65536):
+                chunks.extend(chunk)
+                if len(chunks) > 4_000_000:
+                    raise ValueError("Ответ Panel API превышает лимит")
+            if len(chunks) > 4_000_000:
+                raise ValueError("Ответ Panel API превышает лимит")
+            return bytes(chunks)
+
+    async def resources(self):
+        return json.loads(await self.panel("resources"))["attributes"]
+
+    async def latest_log(self):
+        return (await self.panel("files/contents?file=%2Flogs%2Flatest.log")).decode("utf-8", "replace")

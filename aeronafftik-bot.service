@@ -1,0 +1,27 @@
+[Unit]
+Description=Aeronafftik Discord and Minecraft bridge
+Wants=network-online.target llama-aeronafftik.service
+After=network-online.target llama-aeronafftik.service
+
+[Service]
+Type=simple
+User=aeronafftik
+Group=aeronafftik
+WorkingDirectory=/opt/ai-rcon-bot
+StateDirectory=aeronafftik
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPYCACHEPREFIX=/var/lib/aeronafftik/pycache
+ExecStartPre=/opt/ai-rcon-bot/venv/bin/python -m py_compile config.py security.py rcon_client.py llm_client.py mc_watcher.py bot.py
+ExecStartPre=/opt/ai-rcon-bot/venv/bin/python -c 'import config'
+ExecStart=/opt/ai-rcon-bot/venv/bin/python /opt/ai-rcon-bot/bot.py
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

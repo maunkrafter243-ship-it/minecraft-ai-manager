@@ -1,0 +1,17 @@
+[Unit]
+Description=Aeronafftik local Qwen llama.cpp server
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/ai-rcon-bot
+ExecStart=/opt/ai-rcon-bot/bin/llama-server -m /opt/ai-rcon-bot/models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 --threads 1 --threads-batch 1 -c 2048 -np 1 --jinja
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
