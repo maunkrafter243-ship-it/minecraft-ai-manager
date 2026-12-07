@@ -13,7 +13,7 @@ import config
 from llm_client import Assistant
 from mc_watcher import watch
 from rcon_client import Minecraft
-from security import is_admin, world_request
+from security import is_admin, tick_request, world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
 ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши)\b)", re.I)
@@ -27,7 +27,7 @@ def requested_actions(prompt):
 
 
 def has_action(text):
-    return bool(world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
+    return bool(tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
 
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -90,7 +90,9 @@ class Bot(discord.Client):
     async def command_result(self, member, command, source, success=None):
         try:
             result = await self.minecraft.admin_command(member, command, source)
-            return success or result[:1500] or "Готово."
+            if success and re.fullmatch(r"Set the time to [0-9]+[.!]?", result.strip(), re.I):
+                return success
+            return result.strip()[:1500] or "Minecraft не вернул подтверждение выполнения."
         except PermissionError as error:
             return str(error)
         except Exception as error:
@@ -164,7 +166,13 @@ class Bot(discord.Client):
         if any(map(has_action, parts)):
             results = []
             for part in dict.fromkeys(parts):
-                if action := world_request(part):
+                if (rate := tick_request(part)) is not None:
+                    if 1 <= rate <= 100:
+                        result = await self.command_result(member, f"tick rate {rate}", "tick-request")
+                        results.append(result)
+                    else:
+                        results.append("Укажи тикрейт от 1 до 100.")
+                elif action := world_request(part):
                     command, success = action
                     results.append(await self.command_result(member, command, "world-request", success))
                 elif GOOD_DAY_NEWS.fullmatch(part):

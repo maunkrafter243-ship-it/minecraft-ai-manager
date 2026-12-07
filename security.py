@@ -4,7 +4,7 @@ import re
 import config
 
 # Любая команда за пределами этого списка запрещена, включая варианты с namespace.
-ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night)))", re.ASCII)
+ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night))|tick rate (?:[1-9][0-9]?|100))", re.ASCII)
 
 
 def is_admin(member):
@@ -36,3 +36,15 @@ WORLD_REQUESTS = {
 
 def world_request(text):
     return WORLD_REQUESTS.get(" ".join(text.casefold().strip(" .!?").split()))
+
+
+TICK_REQUEST = re.compile(
+    r"(?:привет[ ,!.]+)?(?:сделай|поставь|установи|измени)\s+"
+    r"(?:tick[ -]?rate|тик[ -]?рейт)\s+(?:на\s+)?([0-9]{1,5})[.! ]*",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def tick_request(text):
+    match = TICK_REQUEST.fullmatch(text.strip().casefold())
+    return int(match[1]) if match else None

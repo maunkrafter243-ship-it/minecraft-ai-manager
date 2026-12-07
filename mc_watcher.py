@@ -2,11 +2,17 @@ import asyncio
 import logging
 import re
 
-from security import world_request
+from security import tick_request, world_request
 
 CHAT = re.compile(r"(?:^|: )(?:\[Not Secure\] )?<([A-Za-z0-9_]{1,16})> (.+)$")
 EVENT = re.compile(r"(?:^|: )([A-Za-z0-9_]{1,16}) (joined|left) the game$")
 
+
+REPORT = re.compile(
+    r"^!(?:report|жалоба)\s+|\b(?:жалоб[аыу]|грифер\w*|читер\w*|"
+    r"лаг(?:ает|ают|и)|краш\w*|не могу зайти|сервер завис)\b",
+    re.I,
+)
 
 class LogCursor:
     def __init__(self):
@@ -28,6 +34,7 @@ class LogCursor:
 async def watch(minecraft, assistant, send_to_discord):
     cursor = LogCursor()
     questions = asyncio.Queue(maxsize=3)
+    reports = asyncio.Queue(maxsize=20)
 
     async def poll():
         while True:
@@ -35,6 +42,10 @@ async def watch(minecraft, assistant, send_to_discord):
                 for line in cursor.update(await minecraft.latest_log()):
                     if match := CHAT.search(line):
                         player, message = match.groups()
+                        if REPORT.search(message) and not reports.full():
+                            await send_to_discord(f"Жалоба из Minecraft · {player}: {message}")
+                            reports.put_nowait(player)
+                            continue
                         await send_to_discord(f"{player}: {message}")
                         address = re.match(r"^(?:!ai\s+|бот[, :]\s*|aeronafftik[, :]\s*)", message, re.I)
                         if address and not questions.full():
@@ -51,8 +62,8 @@ async def watch(minecraft, assistant, send_to_discord):
         while True:
             player, prompt = await questions.get()
             try:
-                if world_request(prompt):
-                    answer = "Изменить время может администратор через /ai в Discord."
+                if world_request(prompt) or tick_request(prompt) is not None:
+                    answer = "Настройки сервера может изменить администратор через /ai в Discord."
                 else:
                     answer = await assistant.answer(("minecraft", player.lower()), prompt)
             except Exception as error:
@@ -63,6 +74,15 @@ async def watch(minecraft, assistant, send_to_discord):
             except Exception as error:
                 logging.warning("Игровой ответ: %s", type(error).__name__)
 
+    async def acknowledge_reports():
+        while True:
+            player = await reports.get()
+            try:
+                await minecraft.tellraw(player, "Передал сообщение в Discord. Если можешь, уточни где и когда это случилось.")
+            except Exception as error:
+                logging.warning("Подтверждение жалобы: %s", type(error).__name__)
+
     async with asyncio.TaskGroup() as group:
         group.create_task(poll())
         group.create_task(answer_questions())
+        group.create_task(acknowledge_reports())
