@@ -34,6 +34,26 @@ Discord указывай, что список их команд виден че�
 """ + CAPABILITIES
 
 
+GENERATION_TIMEOUT = 25
+QUICK_REPLIES = {
+    "привет": "Привет! Чем помочь?",
+    "приветик": "Привет! Чем помочь?",
+    "здарова": "Привет! Чем помочь?",
+    "здравствуй": "Привет! Чем помочь?",
+    "здравствуйте": "Здравствуйте! Чем помочь?",
+    "привет бот": "Привет! Чем помочь?",
+    "доброе утро": "Доброе утро!",
+    "добрый день": "Добрый день!",
+    "добрый вечер": "Добрый вечер!",
+    "спасибо": "Пожалуйста!",
+    "спс": "Пожалуйста!",
+    "ты тут": "Да, я здесь. Чем помочь?",
+    "ты работаешь": "Да, я на связи. Чем помочь?",
+    "кто ты": "Я Aeronafftik, помощник по Minecraft и Discord.",
+    "что ты умеешь": "Помогаю с Minecraft и тикетами. Список команд есть в /capabilities в Discord.",
+}
+
+
 def support_fallback(text):
     reported_time = re.search(r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:[ \t]+по[ \t]+МСК)?\b", text, re.I)
     if re.search(r"инвентар|предмет", text, re.I) and re.search(
@@ -88,20 +108,27 @@ class Assistant:
         self.pending = 0
 
     async def answer(self, key, prompt, *, support=False, context=""):
-        if re.fullmatch(r"(?:привет|приветик|здравствуй(?:те)?)?[!,. ]*как дела[?! .]*", prompt.strip(), re.IGNORECASE):
-            return "Всё хорошо! Как у тебя? Чем помочь на сервере?"
+        normalized = " ".join(prompt.casefold().strip(" !?.,…\t\n").split())
+        if quick := QUICK_REPLIES.get(normalized):
+            return quick
+        if re.fullmatch(r"(?:привет|приветик|здравствуй(?:те)?)?[!,. ]*как дела", normalized):
+            return "Всё хорошо! Чем помочь на сервере?"
         if self.pending >= 2:
             return support_fallback(f"{context}\n{prompt}") if support else "Сейчас отвечаю на другие вопросы. Попробуй чуть позже."
         self.pending += 1
         try:
             return await self._generate(key, prompt, support=support, context=context)
+        except TimeoutError:
+            if support:
+                return support_fallback(f"{context}\n{prompt}")
+            return "Модель не успела ответить. Попробуй задать вопрос короче."
         finally:
             self.pending -= 1
 
     async def _generate(self, key, prompt, *, support, context):
-        async with asyncio.timeout(90):
+        async with asyncio.timeout(GENERATION_TIMEOUT):
             async with self.lock:
-                history = self.channel_histories.setdefault(key, deque(maxlen=6))
+                history = self.channel_histories.setdefault(key, deque(maxlen=4))
                 self.channel_histories.move_to_end(key)
                 if len(self.channel_histories) > 100:
                     self.channel_histories.popitem(last=False)
@@ -125,11 +152,11 @@ class Assistant:
                     )
                 payload = {
                     "messages": messages,
-                    "max_tokens": 160,
+                    "max_tokens": 120 if support else 88,
                     "chat_template_kwargs": {"enable_thinking": False},
                 }
                 async with self.http.post(
-                    config.LLM_URL, json=payload, timeout=aiohttp.ClientTimeout(total=75)
+                    config.LLM_URL, json=payload, timeout=aiohttp.ClientTimeout(total=GENERATION_TIMEOUT)
                 ) as response:
                     response.raise_for_status()
                     result = await response.json()
