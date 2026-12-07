@@ -58,7 +58,8 @@ class Minecraft:
                 writer.close()
 
     async def admin_command(self, member, raw, source):
-        return await self._send(validate_rcon_call(member, raw, source))
+        reply = await self._send(validate_rcon_call(member, raw, source))
+        return COLOR.sub("", reply)
 
     async def tellraw(self, target, text):
         if target != "@a" and not PLAYER.fullmatch(target):
