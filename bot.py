@@ -175,7 +175,8 @@ class Bot(discord.Client):
         channel = message.channel
         support = self.in_support(channel)
         mention = re.compile(rf"<@!?{self.user.id}>")
-        addressed = support or channel.id == config.AI_CHANNEL_ID or bool(mention.search(message.content))
+        directly_mentioned = bool(mention.search(message.content))
+        addressed = support or channel.id == config.AI_CHANNEL_ID or directly_mentioned
         prompt = mention.sub("", message.content).strip()
         if channel.id == config.CHAT_CHANNEL_ID and prompt and not prompt.startswith(("!", "/")):
             try:
@@ -183,7 +184,11 @@ class Bot(discord.Client):
             except Exception as error:
                 logging.warning("Discord → Minecraft: %s", type(error).__name__)
 
-        if not addressed or not self.can_reply(channel):
+        if not addressed:
+            return
+        if not self.can_reply(channel):
+            if directly_mentioned:
+                logging.warning("Discord: нет права отвечать в канале %s", channel.id)
             return
         if prompt.startswith(("!ai ", "/ai ")):
             prompt = prompt[4:].strip()
@@ -198,9 +203,15 @@ class Bot(discord.Client):
 
         if support:
             await self.register_support_message(message)
-        async with channel.typing():
+        if any(map(has_action, requested_actions(prompt))):
             answer = await self.ai_answer(channel.id, message.author, prompt, support=support)
-        await message.reply(answer, mention_author=False)
+        else:
+            async with channel.typing():
+                answer = await self.ai_answer(channel.id, message.author, prompt, support=support)
+        try:
+            await message.reply(answer, mention_author=False)
+        except discord.Forbidden:
+            await channel.send(answer)
 
     async def publish_good_day(self, member):
         if not is_admin(member):
