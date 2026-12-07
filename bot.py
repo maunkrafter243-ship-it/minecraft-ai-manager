@@ -99,41 +99,70 @@ class Bot(discord.Client):
             logging.warning("RCON: %s", type(error).__name__)
             return "Minecraft RCON временно недоступен."
 
+    @staticmethod
+    def in_support(channel):
+        parent = channel.parent if isinstance(channel, discord.Thread) else channel
+        return getattr(parent, "category_id", None) == config.SUPPORT_CATEGORY_ID
+
+    @staticmethod
+    def can_reply(channel):
+        permissions = channel.permissions_for(channel.guild.me)
+        can_send = (
+            permissions.send_messages_in_threads
+            if isinstance(channel, discord.Thread)
+            else permissions.send_messages
+        )
+        return permissions.view_channel and can_send
+
+    async def welcome_ticket(self, channel):
+        if channel.guild.id != config.GUILD_ID or not self.in_support(channel) or not self.can_reply(channel):
+            return
+        try:
+            await channel.send(
+                "Привет! Опиши, что случилось, когда началась проблема и какой текст ошибки видишь. "
+                "Если уже пробовал что-то исправить, напиши что именно."
+            )
+        except discord.HTTPException as error:
+            logging.warning("Приветствие заявки: HTTP %s", error.status)
+
+    async def on_guild_channel_create(self, channel):
+        if isinstance(channel, discord.TextChannel):
+            await self.welcome_ticket(channel)
+
+    async def on_thread_create(self, thread):
+        await self.welcome_ticket(thread)
+
     async def on_message(self, message):
         if message.author.bot or not message.guild or message.guild.id != config.GUILD_ID:
             return
-        content = message.content
-        if not content.strip():
-            return
-        permissions = message.channel.permissions_for(message.guild.me)
-        can_send = permissions.send_messages_in_threads if isinstance(message.channel, discord.Thread) else permissions.send_messages
-        if not permissions.view_channel or not can_send:
-            return
-        if content.startswith(("!ai ", "/ai ")):
-            async with message.channel.typing():
-                answer = await self.ai_answer(message.channel.id, message.author, content[4:])
-            await message.reply(answer, mention_author=False)
-            return
-        if content.startswith(("!", "/")):
-            result = await self.command_result(message.author, content[1:], "prefix")
-            await message.reply(result, mention_author=False)
-            return
-        if message.channel.id == config.CHAT_CHANNEL_ID:
+
+        channel = message.channel
+        support = self.in_support(channel)
+        mention = re.compile(rf"<@!?{self.user.id}>")
+        addressed = support or channel.id == config.AI_CHANNEL_ID or bool(mention.search(message.content))
+        prompt = mention.sub("", message.content).strip()
+        if channel.id == config.CHAT_CHANNEL_ID and prompt and not prompt.startswith(("!", "/")):
             try:
-                await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {content}")
+                await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {prompt}")
             except Exception as error:
                 logging.warning("Discord → Minecraft: %s", type(error).__name__)
-        if (
-            config.AI_ALL_CHANNELS
-            or self.user in message.mentions
-            or message.channel.id == config.AI_CHANNEL_ID
-            or has_action(requested_actions(content)[0])
-        ):
-            prompt = re.sub(rf"<@!?{self.user.id}>", "", content).strip()
-            if prompt:
-                async with message.channel.typing():
-                    answer = await self.ai_answer(message.channel.id, message.author, prompt)
-                await message.reply(answer, mention_author=False)
+
+        if not addressed or not self.can_reply(channel):
+            return
+        if prompt.startswith(("!ai ", "/ai ")):
+            prompt = prompt[4:].strip()
+        elif prompt.startswith(("!", "/")):
+            result = await self.command_result(message.author, prompt[1:], "prefix")
+            await message.reply(result, mention_author=False)
+            return
+        if not prompt:
+            if support and message.attachments:
+                await message.reply("Опиши, пожалуйста, что на вложении и с чем нужна помощь.", mention_author=False)
+            return
+
+        async with channel.typing():
+            answer = await self.ai_answer(channel.id, message.author, prompt, support=support)
+        await message.reply(answer, mention_author=False)
 
     async def publish_good_day(self, member):
         if not is_admin(member):
@@ -161,7 +190,7 @@ class Bot(discord.Client):
             logging.warning("Публикация новости: %s", type(error).__name__)
             return "Публикация не удалась. Проверь канал и права бота на отправку сообщений и эмбедов."
 
-    async def ai_answer(self, channel_id, member, prompt):
+    async def ai_answer(self, channel_id, member, prompt, *, support=False):
         parts = requested_actions(prompt)
         if any(map(has_action, parts)):
             results = []
@@ -183,7 +212,7 @@ class Bot(discord.Client):
                     results.append(f"Уточни, что сделать: {discord.utils.escape_markdown(part[:150])}")
             return "\n".join(results)[:1900]
         try:
-            answer = await self.assistant.answer(("discord", channel_id, member.id), prompt)
+            answer = await self.assistant.answer(("discord", channel_id, member.id), prompt, support=support)
             return RCON_TAG.sub("", answer).strip() or "Уточни, чем помочь."
         except Exception as error:
             status = getattr(error, "status", None)
@@ -294,7 +323,7 @@ async def ai(interaction: discord.Interaction, question: str = ""):
         )
         return
     await interaction.response.defer(thinking=True)
-    answer = await bot.ai_answer(interaction.channel_id, interaction.user, question)
+    answer = await bot.ai_answer(interaction.channel_id, interaction.user, question, support=bot.in_support(interaction.channel))
     await interaction.followup.send(answer, allowed_mentions=NO_MENTIONS)
 
 

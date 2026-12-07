@@ -14,18 +14,18 @@ class Assistant:
         self.lock = asyncio.Lock()
         self.pending = 0
 
-    async def answer(self, key, prompt):
+    async def answer(self, key, prompt, *, support=False):
         if re.fullmatch(r"(?:привет|приветик|здравствуй(?:те)?)?[!,. ]*как дела[?! .]*", prompt.strip(), re.IGNORECASE):
             return "Всё хорошо! Как у тебя? Чем помочь на сервере?"
         if self.pending >= 2:
             return "Сейчас отвечаю на другие вопросы. Попробуй чуть позже."
         self.pending += 1
         try:
-            return await self._generate(key, prompt)
+            return await self._generate(key, prompt, support=support)
         finally:
             self.pending -= 1
 
-    async def _generate(self, key, prompt):
+    async def _generate(self, key, prompt, *, support):
         async with asyncio.timeout(90):
             async with self.lock:
                 history = self.channel_histories.setdefault(key, deque(maxlen=6))
@@ -39,6 +39,12 @@ class Assistant:
                     "Если не знаешь правила, рецепт или точный ID, скажи об этом или попроси уточнить. Не выдумывай моды. "
                     "Ты бот сервера. Не утверждай, что изменил мир или выполнил команду."
                 )}
+                if support:
+                    system["content"] += (
+                        " Это заявка в поддержку. Предложи конкретный безопасный шаг по диагностике "
+                        "или задай один уточняющий вопрос, если данных мало. "
+                        "Не проси пароли или токены. Если вопрос требует решения сотрудника, скажи об этом."
+                    )
                 payload = {
                     "messages": [system, *history, message],
                     "max_tokens": 160,
