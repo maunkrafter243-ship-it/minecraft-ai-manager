@@ -149,20 +149,34 @@ class Bot(discord.Client):
             await message.channel.send(f"Заявка #{number} добавлена в очередь поддержки.")
         return created
 
-    async def on_ticket_form(self, message):
-        if not self.in_support(message.channel) or not self.can_reply(message.channel):
-            return
+    def ticket_form(self, message):
+        if not message.author.bot or message.author.id == self.user.id:
+            return ""
         for embed in message.embeds:
             footer = embed.footer.text or ""
             if not footer.casefold().startswith("ticket king"):
                 continue
-            fields = "\n".join(field.value for field in embed.fields)
-            description = "\n".join((embed.description or "", fields)).strip()
-            if "тикет открыт" not in f"{embed.title or ''} {embed.description or ''}".casefold():
-                continue
-            if await self.register_support_message(message):
-                await message.reply(support_fallback(description), mention_author=False)
-            break
+            description = embed.description or ""
+            if "тикет открыт" in f"{embed.title or ''} {description}".casefold():
+                fields = "\n".join(f"{field.name}: {field.value}" for field in embed.fields)
+                # Put the answers first so the opening banner never displaces them.
+                return "\n".join(filter(None, (fields, description))).strip()[:1600]
+        return ""
+
+    async def support_context(self, channel):
+        try:
+            async for message in channel.history(limit=25, oldest_first=True):
+                if form := self.ticket_form(message):
+                    return form
+        except discord.HTTPException as error:
+            logging.warning("История заявки %s: HTTP %s", channel.id, error.status)
+        return ""
+
+    async def on_ticket_form(self, message):
+        if not self.in_support(message.channel) or not self.can_reply(message.channel):
+            return
+        if (form := self.ticket_form(message)) and await self.register_support_message(message):
+            await message.reply(support_fallback(form), mention_author=False)
 
     async def on_message(self, message):
         if not message.guild or message.guild.id != config.GUILD_ID:
@@ -268,13 +282,20 @@ class Bot(discord.Client):
                     results.append(f"Уточни, что сделать: {discord.utils.escape_markdown(part[:150])}")
             return "\n".join(results)[:1900]
         try:
-            answer = await self.assistant.answer(("discord", channel_id, member.id), prompt, support=support)
+            context = ""
+            if support:
+                channel = self.get_channel(channel_id)
+                if channel is not None and self.in_support(channel):
+                    context = await self.support_context(channel)
+            answer = await self.assistant.answer(
+                ("discord", channel_id, member.id), prompt, support=support, context=context
+            )
             return RCON_TAG.sub("", answer).strip() or "Уточни, чем помочь."
         except Exception as error:
             status = getattr(error, "status", None)
             logging.warning("Discord ИИ: %s, HTTP=%s", type(error).__name__, status)
             if support:
-                return support_fallback(prompt)
+                return support_fallback(f"{context}\n{prompt}")
             return "Помощник временно недоступен. Попробуй позже."
 
     async def build_status(self):
