@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 
-from security import survival_request, tick_request, world_request
+from security import gamemode_request, tick_request, world_request
 
 CHAT = re.compile(r"(?:^|: )(?:\[Not Secure\] )?<([A-Za-z0-9_]{1,16})> (.+)$")
 EVENT = re.compile(r"(?:^|: )([A-Za-z0-9_]{1,16}) (joined|left) the game$")
@@ -63,7 +63,7 @@ async def watch(minecraft, assistant, send_to_discord, game_report):
         while True:
             player, prompt = await questions.get()
             try:
-                if world_request(prompt) or tick_request(prompt) is not None or survival_request(prompt):
+                if world_request(prompt) or tick_request(prompt) is not None or gamemode_request(prompt):
                     answer = "Настройки сервера может изменить администратор через /ai в Discord."
                 else:
                     answer = await assistant.answer(("minecraft", player.lower()), prompt)

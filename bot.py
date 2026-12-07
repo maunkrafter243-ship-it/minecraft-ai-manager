@@ -15,7 +15,7 @@ from mc_watcher import watch
 from minecraft_status import players as status_players
 from tickets import Tickets
 from rcon_client import Minecraft
-from security import is_admin, survival_request, tick_request, world_request
+from security import is_admin, gamemode_request, tick_request, world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
 ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши|включи|поставь|установи)\b)", re.I)
@@ -29,7 +29,7 @@ def requested_actions(prompt):
 
 
 def has_action(text):
-    return bool(survival_request(text) or tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
+    return bool(gamemode_request(text) or tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
 
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -210,9 +210,10 @@ class Bot(discord.Client):
         if any(map(has_action, parts)):
             results = []
             for part in dict.fromkeys(parts):
-                if player := survival_request(part):
+                if game_mode := gamemode_request(part):
+                    mode, player = game_mode
                     results.append(await self.command_result(
-                        member, f"gamemode survival {player}", "gamemode-request"
+                        member, f"gamemode {mode} {player}", "gamemode-request"
                     ))
                 elif (rate := tick_request(part)) is not None:
                     if 1 <= rate <= 100:
