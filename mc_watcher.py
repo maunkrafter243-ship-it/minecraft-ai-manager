@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 import time
+import textwrap
 
 from security import gamemode_request, tick_request, world_request
 
@@ -107,7 +108,8 @@ async def watch(minecraft, assistant, send_to_discord, game_report):
                 logging.warning("Игровой ИИ: %s", type(error).__name__)
                 answer = "Помощник временно недоступен."
             try:
-                await minecraft.tellraw(player, answer)
+                for part in textwrap.wrap(answer, width=350, replace_whitespace=False):
+                    await minecraft.tellraw(player, part)
             except Exception as error:
                 logging.warning("Игровой ответ: %s", type(error).__name__)
 

@@ -169,7 +169,15 @@ class Bot(discord.Client):
         try:
             async for message in channel.history(limit=25, oldest_first=True):
                 if form := self.ticket_form(message):
-                    return form
+                    break
+            else:
+                return ""
+            recent = []
+            async for message in channel.history(limit=6):
+                if message.content and (not message.author.bot or message.author.id == self.user.id):
+                    label = "Помощник" if message.author.bot else "Участник"
+                    recent.append(f"{label}: {message.content[:160]}")
+            return f"{form[:850]}\n\nПоследние реплики:\n" + "\n".join(reversed(recent))[-600:]
         except discord.HTTPException as error:
             logging.warning("История заявки %s: HTTP %s", channel.id, error.status)
         return ""
@@ -178,7 +186,17 @@ class Bot(discord.Client):
         if not self.in_support(message.channel) or not self.can_reply(message.channel):
             return
         if (form := self.ticket_form(message)) and await self.register_support_message(message):
-            await message.reply(support_fallback(form), mention_author=False)
+            try:
+                answer = await self.assistant.answer(
+                    ("ticket", message.channel.id),
+                    "Ответь автору этой заявки. Предложи первый шаг или уточни один недостающий факт.",
+                    support=True, context=form,
+                )
+                answer = RCON_TAG.sub("", answer).strip() or support_fallback(form)
+            except Exception as error:
+                logging.warning("Первый ответ в заявке: %s", type(error).__name__)
+                answer = support_fallback(form)
+            await message.reply(answer, mention_author=False)
 
     async def on_message(self, message):
         if not message.guild or message.guild.id != config.GUILD_ID:
@@ -312,9 +330,8 @@ class Bot(discord.Client):
                 channel = self.get_channel(channel_id)
                 if channel is not None and self.in_support(channel):
                     context = await self.support_context(channel)
-            answer = await self.assistant.answer(
-                ("discord", channel_id, member.id), prompt, support=support, context=context
-            )
+            key = ("ticket", channel_id) if support else ("discord", channel_id, member.id)
+            answer = await self.assistant.answer(key, prompt, support=support, context=context)
             return RCON_TAG.sub("", answer).strip() or "Уточни, чем помочь."
         except Exception as error:
             status = getattr(error, "status", None)
