@@ -45,13 +45,14 @@ QUICK_REPLIES = {
 }
 
 
-def support_fallback(text, *, latest=""):
-    if latest:
-        text = f"{text}\n{latest}"
-    inventory_gone = re.search(r"инвентар|предмет", text, re.I) and re.search(
+def lost_inventory(text):
+    return re.search(r"инвентар|предмет", text, re.I) and re.search(
         r"пропал|исчез|пуст|потерял|сбросил", text, re.I
     )
-    if inventory_gone and re.fullmatch(
+
+
+def inventory_followup(context, latest):
+    if lost_inventory(context) and re.fullmatch(
         r"(?:(?:да|нет)[, ]+)?(?:ничего нету?|всё пропало|все пропало|всё пусто|все пусто)[.! ]*",
         latest.strip(), re.I,
     ):
@@ -60,8 +61,16 @@ def support_fallback(text, *, latest=""):
             "Команде стоит сверить UUID игрока и файл данных с резервной копией до перезапуска. "
             "Уточни только, появился ли ты на спавне или на прежнем месте."
         )
+    return None
+
+
+def support_fallback(text, *, latest=""):
+    if latest:
+        text = f"{text}\n{latest}"
+    if reply := inventory_followup(text, latest):
+        return reply
     reported_time = re.search(r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:[ \t]+по[ \t]+МСК)?\b", text, re.I)
-    if inventory_gone:
+    if lost_inventory(text):
         time_note = (
             f"Время из анкеты: {reported_time[0]}. "
             if reported_time else "Если знаешь, добавь время с часовым поясом. "
@@ -111,6 +120,8 @@ class Assistant:
         self.pending = 0
 
     async def answer(self, key, prompt, *, support=False, context=""):
+        if support and (reply := inventory_followup(context, prompt)):
+            return reply
         normalized = " ".join(prompt.casefold().strip(" !?.,…\t\n").split())
         if quick := QUICK_REPLIES.get(normalized):
             return quick
