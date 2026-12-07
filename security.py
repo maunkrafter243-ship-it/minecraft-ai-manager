@@ -7,20 +7,23 @@ import config
 ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night)))", re.ASCII)
 
 
-def validate_rcon_call(member, raw, source):
+def is_admin(member):
     guild = getattr(member, "guild", None)
-    if member and guild and guild.id == config.GUILD_ID and not member.bot:
-        permissions = member.guild_permissions
-        roles = {role.id for role in member.roles if role.id != guild.id}
-        authorized = (
-            permissions.administrator or permissions.manage_guild
-            or member.id in config.ADMIN_USER_IDS
-            or bool(roles & config.ADMIN_ROLE_IDS)
-        )
-        if authorized:
-            command = raw.strip(" ").removeprefix("/")
-            if ALLOWED.fullmatch(command):
-                return command
+    if not guild or guild.id != config.GUILD_ID or member.bot:
+        return False
+    permissions = member.guild_permissions
+    roles = {role.id for role in member.roles if role.id != guild.id}
+    return (
+        permissions.administrator or permissions.manage_guild
+        or member.id in config.ADMIN_USER_IDS or bool(roles & config.ADMIN_ROLE_IDS)
+    )
+
+
+def validate_rcon_call(member, raw, source):
+    if is_admin(member):
+        command = raw.strip(" ").removeprefix("/")
+        if ALLOWED.fullmatch(command):
+            return command
     logging.warning("RCON отказ: источник=%s, участник=%s", source, getattr(member, "id", None))
     raise PermissionError("Команда недоступна или требует прав администратора.")
 

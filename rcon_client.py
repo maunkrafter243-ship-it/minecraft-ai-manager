@@ -68,9 +68,13 @@ class Minecraft:
 
     async def players(self):
         reply = COLOR.sub("", await self._send("list"))
-        match = re.fullmatch(r"There are (\d+) of a max of \d+ players online:\s*(.*)", reply.strip())
+        match = re.fullmatch(
+            r"There are (\d+) of (?:a max(?:imum)? of )?\d+ players online[.:]?(?:\s*:\s*)?\s*(.*)",
+            reply.strip(), re.IGNORECASE | re.DOTALL,
+        )
         if not match:
-            raise ValueError("Неизвестный формат ответа Minecraft list")
+            logging.warning("RCON ответил, но формат list неизвестен: %r", reply[:240])
+            raise ValueError("формат списка игроков")
         return int(match[1]), [name.strip() for name in match[2].split(",") if name.strip()]
 
     async def panel(self, endpoint):

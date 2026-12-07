@@ -13,9 +13,23 @@ import config
 from llm_client import Assistant
 from mc_watcher import watch
 from rcon_client import Minecraft
-from security import world_request
+from security import is_admin, world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
+ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши)\b)", re.I)
+COMPLIMENT = re.compile(r"напиши(?:,)? что я красавчик", re.I)
+GOOD_DAY_NEWS = re.compile(r"напиши в новости(?:,)? что сегодня хороший день(?: только красиво)?", re.I)
+
+
+def requested_actions(prompt):
+    parts = ACTION_SPLIT.split(prompt.strip())
+    return [part.strip(" .!?") for part in parts]
+
+
+def has_action(text):
+    return bool(world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
+
+
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
@@ -96,7 +110,9 @@ class Bot(discord.Client):
             result = await self.command_result(message.author, content[1:], "prefix")
             await message.reply(result, mention_author=False)
             return
-        if self.user in message.mentions or message.channel.id == config.AI_CHANNEL_ID or world_request(content):
+        if self.user in message.mentions or message.channel.id == config.AI_CHANNEL_ID or has_action(requested_actions(content)[0]) or (
+            config.AI_ALL_CHANNELS and (content.rstrip().endswith("?") or content.lower().startswith(("бот,", "бот:")))
+        ):
             prompt = re.sub(rf"<@!?{self.user.id}>", "", content).strip()
             if prompt:
                 async with message.channel.typing():
@@ -110,10 +126,47 @@ class Bot(discord.Client):
                 logging.warning("Discord → Minecraft: %s", type(error).__name__)
                 await message.reply("Игровой чат временно недоступен.", mention_author=False)
 
+    async def publish_good_day(self, member):
+        if not is_admin(member):
+            return "Публикация в новости требует прав администратора."
+        try:
+            if config.NEWS_CHANNEL_ID:
+                channel = await self.channel(config.NEWS_CHANNEL_ID)
+            else:
+                channels = [
+                    channel for channel in member.guild.text_channels
+                    if re.search(r"(?<!\w)новости(?!\w)", channel.name, re.I)
+                ]
+                if len(channels) != 1:
+                    return "Укажи ID канала новостей в NEWS_CHANNEL_ID."
+                channel = channels[0]
+            embed = discord.Embed(
+                title="☀️ Хороший день на Aeronafftik",
+                description="Пусть сегодня взлетит всё, что вы строите. Хорошей игры и удачных полётов!",
+                color=discord.Color.gold(),
+            )
+            post = await channel.send(embed=embed)
+            logging.info("Новость опубликована по запросу участника %s", member.id)
+            return f"Опубликовал [новость]({post.jump_url})."
+        except (discord.HTTPException, ValueError) as error:
+            logging.warning("Публикация новости: %s", type(error).__name__)
+            return "Публикация не удалась. Проверь канал и права бота на отправку сообщений и эмбедов."
+
     async def ai_answer(self, channel_id, member, prompt):
-        if action := world_request(prompt):
-            command, success = action
-            return await self.command_result(member, command, "world-request", success)
+        parts = requested_actions(prompt)
+        if any(map(has_action, parts)):
+            results = []
+            for part in dict.fromkeys(parts):
+                if action := world_request(part):
+                    command, success = action
+                    results.append(await self.command_result(member, command, "world-request", success))
+                elif GOOD_DAY_NEWS.fullmatch(part):
+                    results.append(await self.publish_good_day(member))
+                elif COMPLIMENT.fullmatch(part):
+                    results.append("Ты красавчик 😎")
+                else:
+                    results.append(f"Уточни, что сделать: {discord.utils.escape_markdown(part[:150])}")
+            return "\n".join(results)[:1900]
         try:
             answer = await self.assistant.answer(("discord", channel_id, member.id), prompt)
             return RCON_TAG.sub("", answer).strip() or "Уточни, чем помочь."
@@ -129,11 +182,18 @@ class Bot(discord.Client):
         except Exception as error:
             logging.warning("Опрос панели: %s", error)
         state = report["state"] if report else None
+        rcon_issue = "связь или порт"
         if state in (None, "running"):
             try:
                 count, names = await self.minecraft.players()
             except Exception as error:
-                logging.warning("Опрос игроков RCON: %s", type(error).__name__)
+                if isinstance(error, ValueError):
+                    rcon_issue = str(error)
+                elif isinstance(error, ConnectionError) and "аутентификацию" in str(error):
+                    rcon_issue = "пароль отклонён"
+                elif isinstance(error, TimeoutError):
+                    rcon_issue = "таймаут"
+                logging.warning("Опрос игроков RCON: %s (%s)", rcon_issue, type(error).__name__)
         elif state in ("offline", "stopped"):
             count = 0
         running = state == "running" or count is not None and state is None
@@ -152,7 +212,7 @@ class Bot(discord.Client):
             label, color = "СТАТУС НЕИЗВЕСТЕН", discord.Color.orange()
         embed = discord.Embed(title=f"Aeronafftik · {label}", color=color, timestamp=now)
         if count is None:
-            players = "RCON недоступен" if running else "Нет данных"
+            players = f"RCON: {rcon_issue}" if running else "Нет данных"
         else:
             players = f"{count} · " + (", ".join(names)[:990] or "—")
         embed.add_field(name="Игроки", value=players, inline=False)
