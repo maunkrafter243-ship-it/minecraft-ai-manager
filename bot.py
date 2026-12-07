@@ -194,6 +194,11 @@ class Bot(discord.Client):
         directly_mentioned = bool(mention.search(message.content))
         addressed = support or channel.id == config.AI_CHANNEL_ID or directly_mentioned
         prompt = mention.sub("", message.content).strip()
+        if not support and not directly_mentioned:
+            if re.fullmatch(r"[A-Za-z0-9_]{1,16}:\s+.+", prompt, re.S):
+                return
+            if prompt.casefold().strip(" !?.,…") in {"ой", "ага", "ок", "окей", "понял", "поняла"}:
+                return
         if channel.id == config.CHAT_CHANNEL_ID and prompt and not prompt.startswith(("!", "/")):
             try:
                 await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {prompt}")
@@ -315,7 +320,7 @@ class Bot(discord.Client):
             status = getattr(error, "status", None)
             logging.warning("Discord ИИ: %s, HTTP=%s", type(error).__name__, status)
             if support:
-                return support_fallback(f"{context}\n{prompt}")
+                return support_fallback(context, latest=prompt)
             return "Помощник временно недоступен. Попробуй позже."
 
     async def build_status(self):
