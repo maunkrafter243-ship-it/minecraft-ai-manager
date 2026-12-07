@@ -4,7 +4,7 @@ import re
 import config
 
 # Любая команда за пределами этого списка запрещена, включая варианты с namespace.
-ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night))|tick rate (?:[1-9][0-9]?|100))", re.ASCII)
+ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night))|tick rate (?:[1-9][0-9]?|100)|gamemode survival [A-Za-z0-9_]{1,16})", re.ASCII)
 
 
 def is_admin(member):
@@ -48,3 +48,15 @@ TICK_REQUEST = re.compile(
 def tick_request(text):
     match = TICK_REQUEST.fullmatch(text.strip().casefold())
     return int(match[1]) if match else None
+
+
+SURVIVAL_REQUEST = re.compile(
+    r"(?:включи|поставь|установи)\s+(?:игроку\s+)?([A-Za-z0-9_]{1,16})\s+"
+    r"(?:режим(?:\s+игры)?\s+)?выживания[.!?]?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def survival_request(text):
+    match = SURVIVAL_REQUEST.fullmatch(text.strip())
+    return match[1] if match else None

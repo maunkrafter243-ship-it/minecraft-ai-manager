@@ -15,10 +15,10 @@ from mc_watcher import watch
 from minecraft_status import players as status_players
 from tickets import Tickets
 from rcon_client import Minecraft
-from security import is_admin, tick_request, world_request
+from security import is_admin, survival_request, tick_request, world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
-ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши)\b)", re.I)
+ACTION_SPLIT = re.compile(r"(?:,?\s+и\s+|[;\n]+)(?=(?:сделай|напиши|включи|поставь|установи)\b)", re.I)
 COMPLIMENT = re.compile(r"напиши(?:,)? что я красавчик", re.I)
 GOOD_DAY_NEWS = re.compile(r"напиши в новости(?:,)? что сегодня хороший день(?: только красиво)?", re.I)
 
@@ -29,7 +29,7 @@ def requested_actions(prompt):
 
 
 def has_action(text):
-    return bool(tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
+    return bool(survival_request(text) or tick_request(text) is not None or world_request(text) or GOOD_DAY_NEWS.fullmatch(text) or COMPLIMENT.fullmatch(text))
 
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -210,7 +210,11 @@ class Bot(discord.Client):
         if any(map(has_action, parts)):
             results = []
             for part in dict.fromkeys(parts):
-                if (rate := tick_request(part)) is not None:
+                if player := survival_request(part):
+                    results.append(await self.command_result(
+                        member, f"gamemode survival {player}", "gamemode-request"
+                    ))
+                elif (rate := tick_request(part)) is not None:
                     if 1 <= rate <= 100:
                         result = await self.command_result(member, f"tick rate {rate}", "tick-request")
                         results.append(result)
@@ -344,6 +348,17 @@ async def ai(interaction: discord.Interaction, question: str = ""):
 
 tech = app_commands.Group(name="tech", description="Диагностика и очередь техподдержки")
 bot.tree.add_command(tech)
+
+
+@tech.command(name="survival", description="Включить выживание конкретному игроку Minecraft")
+@app_commands.describe(player="Точный ник игрока Minecraft")
+async def tech_survival(interaction: discord.Interaction, player: str):
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,16}", player):
+        await interaction.response.send_message("Укажи точный ник игрока Minecraft.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await bot.command_result(interaction.user, f"gamemode survival {player}", "tech-survival")
+    await interaction.followup.send(result, ephemeral=True)
 
 
 @tech.command(name="status", description="Проверить панель, игровой порт, RCON и модель")
