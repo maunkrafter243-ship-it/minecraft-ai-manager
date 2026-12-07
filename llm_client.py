@@ -7,6 +7,22 @@ import aiohttp
 import config
 
 
+def support_fallback(text):
+    if re.search(r"дирижабл|аэростат", text, re.I) and re.search(
+        r"провал|сквозь|упал|паден", text, re.I
+    ):
+        return (
+            "Уточни, пожалуйста: дирижабль двигался, стоял или только что был собран? "
+            "Напиши примерное время и часовой пояс, координаты и измерение. "
+            "Если есть короткое видео, приложи его. Если баг повторится, запиши место и время, "
+            "чтобы команда могла проверить серверные логи."
+        )
+    return (
+        "Опиши, что ты делал перед проблемой, примерное время с часовым поясом "
+        "и что произошло. Если появилась ошибка, пришли её текст или скриншот."
+    )
+
+
 class Assistant:
     def __init__(self, http):
         self.http = http
@@ -18,7 +34,7 @@ class Assistant:
         if re.fullmatch(r"(?:привет|приветик|здравствуй(?:те)?)?[!,. ]*как дела[?! .]*", prompt.strip(), re.IGNORECASE):
             return "Всё хорошо! Как у тебя? Чем помочь на сервере?"
         if self.pending >= 2:
-            return "Сейчас отвечаю на другие вопросы. Попробуй чуть позже."
+            return support_fallback(prompt) if support else "Сейчас отвечаю на другие вопросы. Попробуй чуть позже."
         self.pending += 1
         try:
             return await self._generate(key, prompt, support=support)

@@ -10,7 +10,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 import config
-from llm_client import Assistant
+from llm_client import Assistant, support_fallback
 from mc_watcher import watch
 from minecraft_status import players as status_players
 from tickets import Tickets
@@ -141,8 +141,35 @@ class Bot(discord.Client):
     async def on_thread_create(self, thread):
         await self.welcome_ticket(thread)
 
+    async def register_support_message(self, message):
+        number, created = await asyncio.to_thread(
+            self.tickets.register, f"discord:{message.channel.id}", message.jump_url
+        )
+        if created:
+            await message.channel.send(f"Заявка #{number} добавлена в очередь поддержки.")
+        return created
+
+    async def on_ticket_form(self, message):
+        if not self.in_support(message.channel) or not self.can_reply(message.channel):
+            return
+        for embed in message.embeds:
+            footer = embed.footer.text or ""
+            if not footer.casefold().startswith("ticket king"):
+                continue
+            fields = "\n".join(field.value for field in embed.fields)
+            description = "\n".join((embed.description or "", fields)).strip()
+            if "тикет открыт" not in f"{embed.title or ''} {embed.description or ''}".casefold():
+                continue
+            if await self.register_support_message(message):
+                await message.reply(support_fallback(description), mention_author=False)
+            break
+
     async def on_message(self, message):
-        if message.author.bot or not message.guild or message.guild.id != config.GUILD_ID:
+        if not message.guild or message.guild.id != config.GUILD_ID:
+            return
+        if message.author.bot:
+            if message.author.id != self.user.id:
+                await self.on_ticket_form(message)
             return
 
         channel = message.channel
@@ -170,11 +197,7 @@ class Bot(discord.Client):
             return
 
         if support:
-            number, created = await asyncio.to_thread(
-                self.tickets.register, f"discord:{channel.id}", message.jump_url
-            )
-            if created:
-                await channel.send(f"Заявка #{number} добавлена в очередь поддержки.")
+            await self.register_support_message(message)
         async with channel.typing():
             answer = await self.ai_answer(channel.id, message.author, prompt, support=support)
         await message.reply(answer, mention_author=False)
@@ -237,6 +260,8 @@ class Bot(discord.Client):
         except Exception as error:
             status = getattr(error, "status", None)
             logging.warning("Discord ИИ: %s, HTTP=%s", type(error).__name__, status)
+            if support:
+                return support_fallback(prompt)
             return "Помощник временно недоступен. Попробуй позже."
 
     async def build_status(self):
