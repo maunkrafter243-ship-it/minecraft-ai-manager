@@ -111,14 +111,16 @@ class Bot(discord.Client):
         if re.fullmatch(r"[\w -]{1,40}\s+ге(?:й|и)[.!?]*", text, re.I):
             return "Для общего чата напиши объявление по делу, без выпадов в адрес игроков."
         try:
-            await self.minecraft.tellraw("@a", f"[Aeronafftik] {text}")
-        except MinecraftChatError:
-            return "Minecraft отклонил объявление."
+            reply = await self.minecraft.announce(text)
+        except (MinecraftChatError, ValueError) as error:
+            return f"Minecraft не отправил объявление: {error}"
         except Exception as error:
             logging.warning("Объявление Minecraft: %s", type(error).__name__)
             return "Отправку объявления через RCON подтвердить не удалось."
         logging.info("Объявление Minecraft запрошено участником %s", member.id)
-        return "Передал объявление в игровой чат."
+        if reply:
+            return f"Ответ Minecraft на say: {reply[:450]}"
+        return "Команда say отправлена. Minecraft вернул пустой ответ, показ в чате не подтверждён."
 
     async def command_result(self, member, command, source, success=None):
         if announcement := re.fullmatch(r"/?say\s+(.+)", command.strip(), re.I):

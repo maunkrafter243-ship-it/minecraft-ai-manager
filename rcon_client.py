@@ -75,6 +75,19 @@ class Minecraft:
         reply = await self._send(validate_rcon_call(member, raw, source))
         return COLOR.sub("", reply)
 
+    async def announce(self, text):
+        # The say command expands player selectors on the console. Keep these literal.
+        plain = COLOR.sub("", text)
+        plain = "".join(char for char in plain if char.isprintable())
+        plain = re.sub(r"@(?=[paresn]\b|[paresn]\[)", "＠", plain).strip()
+        if not plain:
+            raise ValueError("Текст объявления пуст.")
+        reply = COLOR.sub("", await self._send(f"say [Aeronafftik] {plain}")).strip()
+        if CHAT_REJECTION.search(reply):
+            logging.warning("Minecraft отклонил say: %r", reply[:240])
+            raise MinecraftChatError(reply[:240])
+        return reply
+
     async def tellraw(self, target, text):
         if target != "@a" and not PLAYER.fullmatch(target):
             raise ValueError("Недопустимый получатель Minecraft")
