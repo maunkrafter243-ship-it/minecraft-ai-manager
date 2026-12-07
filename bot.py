@@ -13,6 +13,7 @@ import config
 from llm_client import Assistant
 from mc_watcher import watch
 from rcon_client import Minecraft
+from security import world_request
 
 RCON_TAG = re.compile(r"\[RCON:\s*([^\]\r\n]+)\]", re.IGNORECASE)
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -72,9 +73,10 @@ class Bot(discord.Client):
         channel = await self.channel(config.CHAT_CHANNEL_ID)
         await channel.send(discord.utils.escape_markdown(content[:1000]))
 
-    async def command_result(self, member, command, source):
+    async def command_result(self, member, command, source, success=None):
         try:
-            return (await self.minecraft.admin_command(member, command, source))[:1500] or "Готово."
+            result = await self.minecraft.admin_command(member, command, source)
+            return success or result[:1500] or "Готово."
         except PermissionError as error:
             return str(error)
         except Exception as error:
@@ -89,10 +91,19 @@ class Bot(discord.Client):
             async with message.channel.typing():
                 answer = await self.ai_answer(message.channel.id, message.author, content[4:])
             await message.reply(answer, mention_author=False)
-        elif content.startswith(("!", "/")):
+            return
+        if content.startswith(("!", "/")):
             result = await self.command_result(message.author, content[1:], "prefix")
             await message.reply(result, mention_author=False)
-        elif message.channel.id == config.CHAT_CHANNEL_ID and content:
+            return
+        if self.user in message.mentions or message.channel.id == config.AI_CHANNEL_ID or world_request(content):
+            prompt = re.sub(rf"<@!?{self.user.id}>", "", content).strip()
+            if prompt:
+                async with message.channel.typing():
+                    answer = await self.ai_answer(message.channel.id, message.author, prompt)
+                await message.reply(answer, mention_author=False)
+            return
+        if message.channel.id == config.CHAT_CHANNEL_ID and content:
             try:
                 await self.minecraft.tellraw("@a", f"[Discord] {message.author.display_name}: {content}")
             except Exception as error:
@@ -100,12 +111,12 @@ class Bot(discord.Client):
                 await message.reply("Игровой чат временно недоступен.", mention_author=False)
 
     async def ai_answer(self, channel_id, member, prompt):
+        if action := world_request(prompt):
+            command, success = action
+            return await self.command_result(member, command, "world-request", success)
         try:
-            answer = await self.assistant.answer(("discord", channel_id), prompt)
-            if match := RCON_TAG.search(answer):
-                result = await self.command_result(member, match[1], "llm")
-                answer = f"{RCON_TAG.sub('', answer).strip()}\n{result}".strip()
-            return answer
+            answer = await self.assistant.answer(("discord", channel_id, member.id), prompt)
+            return RCON_TAG.sub("", answer).strip() or "Уточни, чем помочь."
         except Exception as error:
             status = getattr(error, "status", None)
             logging.warning("Discord ИИ: %s, HTTP=%s", type(error).__name__, status)

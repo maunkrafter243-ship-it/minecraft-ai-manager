@@ -2,6 +2,8 @@ import asyncio
 import logging
 import re
 
+from security import world_request
+
 CHAT = re.compile(r"(?:^|: )(?:\[Not Secure\] )?<([A-Za-z0-9_]{1,16})> (.+)$")
 EVENT = re.compile(r"(?:^|: )([A-Za-z0-9_]{1,16}) (joined|left) the game$")
 
@@ -34,8 +36,9 @@ async def watch(minecraft, assistant, send_to_discord):
                     if match := CHAT.search(line):
                         player, message = match.groups()
                         await send_to_discord(f"{player}: {message}")
-                        if message.startswith("!ai ") and not questions.full():
-                            questions.put_nowait((player, message[4:]))
+                        address = re.match(r"^(?:!ai\s+|бот[, :]\s*|aeronafftik[, :]\s*)", message, re.I)
+                        if address and not questions.full():
+                            questions.put_nowait((player, message[address.end():]))
                     elif match := EVENT.search(line):
                         player, event = match.groups()
                         action = "вошёл на сервер" if event == "joined" else "вышел с сервера"
@@ -48,7 +51,10 @@ async def watch(minecraft, assistant, send_to_discord):
         while True:
             player, prompt = await questions.get()
             try:
-                answer = await assistant.answer(("minecraft", player.lower()), prompt)
+                if world_request(prompt):
+                    answer = "Изменить время может администратор через /ai в Discord."
+                else:
+                    answer = await assistant.answer(("minecraft", player.lower()), prompt)
             except Exception as error:
                 logging.warning("Игровой ИИ: %s", type(error).__name__)
                 answer = "Помощник временно недоступен."

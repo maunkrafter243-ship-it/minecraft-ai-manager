@@ -4,7 +4,7 @@ import re
 import config
 
 # Любая команда за пределами этого списка запрещена, включая варианты с namespace.
-ALLOWED = re.compile(r"(?:list|time query (?:day|daytime|gametime))", re.ASCII)
+ALLOWED = re.compile(r"(?:list|time (?:query (?:day|daytime|gametime)|set (?:day|night)))", re.ASCII)
 
 
 def validate_rcon_call(member, raw, source):
@@ -23,3 +23,13 @@ def validate_rcon_call(member, raw, source):
                 return command
     logging.warning("RCON отказ: источник=%s, участник=%s", source, getattr(member, "id", None))
     raise PermissionError("Команда недоступна или требует прав администратора.")
+
+
+WORLD_REQUESTS = {
+    "сделай день": ("time set day", "Сделал день в Minecraft."),
+    "сделай ночь": ("time set night", "Сделал ночь в Minecraft."),
+}
+
+
+def world_request(text):
+    return WORLD_REQUESTS.get(" ".join(text.casefold().strip(" .!?").split()))
